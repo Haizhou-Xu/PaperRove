@@ -16,7 +16,7 @@ const bundle = await build({
   jsx: 'automatic',
   jsxImportSource: 'preact',
   charset: 'utf8',
-  loader: { '.css': 'text' },
+  loader: { '.css': 'text', '.svg': 'base64' },
   banner: { js: 'var document;' },
   footer: {
     js: `
@@ -53,7 +53,7 @@ const updates = {
       updates: [
         {
           version,
-          update_link: `https://github.com/Haizhou-Xu/paper-lens/releases/download/v${version}/paper-lens.xpi`,
+          update_link: `https://github.com/Haizhou-Xu/paper-lens/releases/download/v${version}/paperrove.xpi`,
           update_hash: `sha256:${hash}`,
           applications: {
             zotero: {
@@ -66,7 +66,9 @@ const updates = {
     },
   },
 };
-fs.writeFileSync('paper-lens.xpi', bytes);
+// Older direct download links still point to the previous release asset name.
+const assets = ['paperrove.xpi', 'paper-lens.xpi'];
+for (const name of assets) fs.writeFileSync(name, bytes);
 fs.writeFileSync('updates.json', JSON.stringify(updates, null, 2) + '\n');
-fs.writeFileSync('SHA256SUMS', hash + '  paper-lens.xpi\n');
-console.log('Built paper-lens.xpi');
+fs.writeFileSync('SHA256SUMS', assets.map((name) => `${hash}  ${name}\n`).join(''));
+console.log('Built paperrove.xpi');

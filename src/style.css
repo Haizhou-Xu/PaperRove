@@ -65,8 +65,8 @@
   --stroke: #dedee3;
   --fg: #252528;
   --sub: #6f707a;
-  --hot: #955c97;
-  --accent: #a380b4;
+  --hot: #12695f;
+  --accent: #187d6c;
   --highlight: #eef7f8;
   --hover: #77747e18;
   --size: 14px;
@@ -96,7 +96,8 @@
   --sub: #b1b1b9;
   --stroke: #46464a;
   --highlight: #243338;
-  --hot: #dbacdd;
+  --hot: #88ddc4;
+  --accent: #54b199;
   --hover: #babaca20;
   color-scheme: dark;
 }
@@ -108,7 +109,8 @@
     --sub: #b1b1b9;
     --stroke: #46464a;
     --highlight: #243338;
-    --hot: #dbacdd;
+    --hot: #88ddc4;
+    --accent: #54b199;
     --hover: #babaca20;
     color-scheme: dark;
   }
@@ -506,25 +508,12 @@ main {
   background: #84c9ad;
 }
 .brand {
-  background: none;
-  border: 2.4px solid #df6d78;
-  border-right-color: transparent;
-  border-bottom-color: #995075;
-  position: relative;
-  transform: rotate(-23deg);
-}
-.brand:after {
-  content: '';
-  position: absolute;
-  inset: 18% 40%;
-  transform: rotate(58deg);
-  border-radius: 3px;
-  background: #995075;
+  background: var(--brand-mark) center / contain no-repeat;
+  border-radius: 0;
 }
 .welcome .brand {
-  height: 34px;
-  width: 34px;
-  border-width: 4px;
+  height: 40px;
+  width: 40px;
 }
 .interrupted {
   border-left: 3px solid light-dark(#bc7928, #e2ae66);

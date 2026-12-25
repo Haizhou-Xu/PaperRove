@@ -8,7 +8,7 @@ import {
   summarizeParts,
   markdownSource,
 } from '../src/core.js';
-import { pdfPages } from '../src/zotero.js';
+import { pdfPages, locateCitation } from '../src/zotero.js';
 import { noteHTML, noteBody } from '../src/notes.js';
 
 test('analysis scope upgrades the old default but preserves deliberate short reading modes', () => {
@@ -137,6 +137,41 @@ test('reader character fallback works if PDF worker unavailable', async (t) => {
   });
   assert.deepEqual(await pdfPages({ id: 1 }, [2], {}), [{ text: '2 page', n: 2 }]);
 });
+test('cross-page citations open the target before highlighting without reselecting the active tab', async (t) => {
+  const jumps = [];
+  const pdfDocument = {
+    numPages: 20,
+    getPageData: async () => ({
+      chars: Array.from('evidence', (c, i) => ({ c, inlineRect: [i, 0, i + 1, 1] })),
+      viewBox: [0, 0, 100, 100],
+    }),
+  };
+  const app = { pdfDocument, pdfViewer: { currentPageNumber: 1 } };
+  const reader = {
+    itemID: 7,
+    tabID: 'selected',
+    _window: { focus() {}, Zotero_Tabs: { selectedID: 'selected', select: () => assert.fail() } },
+    _internalReader: { _primaryView: { _iframeWindow: { PDFViewerApplication: app } } },
+    navigate: async (jump) => jumps.push(jump),
+  };
+  globalThis.Components = { utils: { cloneInto: (value) => value } };
+  globalThis.Zotero = {
+    Reader: { _readers: [reader] },
+    Items: { getByLibraryAndKey: () => ({ id: 7, isPDFAttachment: () => true }) },
+  };
+  t.after(() => {
+    delete globalThis.Components;
+    delete globalThis.Zotero;
+  });
+  const ref = { library: 1, pdf: 'FIXTURE1', fragments: { '2#1': 'evidence' } };
+  const result = await locateCitation(ref, { page: 2, fragment: 1 });
+  assert.equal(result.matched, true);
+  assert.deepEqual(jumps[0], { pageIndex: 1 });
+  assert.equal(jumps[1].position.pageIndex, 1);
+  await locateCitation(ref, { page: 5 });
+  assert.deepEqual(jumps[2], { pageIndex: 4 });
+});
+
 test('notes keep safe formatting and only locally constructed links', () => {
   const html = noteHTML(
     '## 主题\n- **evidence** [1:2]\n- [external](https://bad.invalid)\n\n<img src=x onerror=bad>\n\n|a|b|\n|---|---|\n|1|2|',

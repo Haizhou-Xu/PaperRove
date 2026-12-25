@@ -1,1 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none" stroke-linecap="round" stroke-width="3.4"><path d="M27 15A11 11 0 1 0 15 27" stroke="#e26464"/><path d="M5 17A11 11 0 0 0 26 21M13 21l7-10" stroke="#9a5273"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <title>PaperRove</title>
+  <style>
+    .ink { fill: #11655e } .page { fill: #138e7d } .pointer { fill: #0baf91 }
+    @media (prefers-color-scheme: dark) {
+      .ink { fill: #45ae9d } .page { fill: #6cd1b6 } .pointer { fill: #94f1d0 }
+    }
+  </style>
+  <path class="ink" d="M2 6.8Q2 5 3.7 5.6L14.8 10v18.6L3.4 24Q2 23.5 2 22Z"/>
+  <path class="page" d="M2.4 5.8 14.8 10v12.4Z"/>
+  <path class="page" d="M17.2 12.6 20.4 14l3.7 7.1 5.9-10V22q0 1.5-1.4 2l-11.4 4.6Z"/>
+  <path class="pointer" d="M15.6 8.2 30.4 2q.9-.4.6.6l-6.6 13.8-2.5-5.2Z"/>
+  <path class="ink" d="M21.9 11.2 30.8 2.1 24.4 16.4Z"/>
+</svg>

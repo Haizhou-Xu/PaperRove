@@ -1,4 +1,4 @@
-name: Test and release Paper Lens
+name: Test and release PaperRove
 on:
   push:
     branches: [main]
@@ -20,7 +20,7 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
-      - run: sha256sum --check SHA256SUMS && unzip -t paper-lens.xpi
+      - run: sha256sum --check SHA256SUMS && unzip -t paperrove.xpi
       - if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
         run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
       - uses: actions/upload-artifact@v7
@@ -28,6 +28,7 @@ jobs:
         with:
           name: release
           path: |
+            paperrove.xpi
             paper-lens.xpi
             updates.json
             SHA256SUMS
@@ -47,5 +48,5 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes --title "Paper Lens $GITHUB_REF_NAME" paper-lens.xpi updates.json SHA256SUMS
+            gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes --title "PaperRove $GITHUB_REF_NAME" paperrove.xpi paper-lens.xpi updates.json SHA256SUMS
           fi

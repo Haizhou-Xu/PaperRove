@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'preact/hooks';
+import { productName } from './brand.js';
 import { Formula, tokens } from './math.jsx';
 import { Languages } from 'lucide-preact';
 import { request } from './core.js';
@@ -326,7 +327,7 @@ export function Message({ win, m, act, edit, remove, retry, disabled, showSource
     <article class={user ? 'user' : 'assistant'}>
       <div class="line by">
         <span class={user ? 'avatar' : 'brand'} />
-        <b class="truncate">{user ? 'You' : m.model || 'Paper Lens'}</b>
+        <b class="truncate">{user ? 'You' : m.model || productName}</b>
         {!user && m.prompt && (
           <button
             class="prompt-badge"

@@ -1,6 +1,6 @@
 {
-  "name": "paper-lens-zotero",
-  "version": "2.0.1",
+  "name": "paperrove-zotero",
+  "version": "2.0.2",
   "type": "module",
   "private": true,
   "scripts": {

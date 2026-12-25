@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
+import { productName } from './brand.js';
 import {
   ArrowUp,
   ArrowDown,
@@ -833,7 +834,7 @@ export function Panel({ ctl, ctx, side, event }) {
                 {!list.length && !pending && !interrupted && !resume && side && (
                   <div class="welcome">
                     <div class="brand" />
-                    <b>{ctx.refs[0]?.note ? 'Paper Lens · 笔记' : 'Paper Lens'}</b>
+                    <b>{ctx.refs[0]?.note ? `${productName} · 笔记` : productName}</b>
                     {ctx.refs.length ? (
                       <>
                         <div class="docTitle">{ctx.title}</div>

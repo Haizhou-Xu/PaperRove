@@ -1,12 +1,15 @@
 import { render } from 'preact';
 import { stopLocal } from './cli.js';
 import css from './style.css';
+import markBytes from '../static/icon.svg';
+import { productName } from './brand.js';
 import { Panel } from './panel.jsx';
 import { installSidebar } from './sidebar.js';
 import { clearJobs } from './checkpoints.js';
 import { flushBooks } from './library.js';
 import { Settings } from './settings.jsx';
 import { current, config, loadHistory, flush, saveConfig, clearIndex } from './zotero.js';
+const mark = 'data:image/svg+xml;base64,' + markBytes;
 const html = 'http://www.w3.org/1999/xhtml',
   windows = new Map(),
   listeners = [],
@@ -23,6 +26,7 @@ function uiRoot(host) {
     root = el(doc, 'div');
   style.textContent = css;
   root.style.cssText = 'height:100%;min-height:0;width:100%';
+  root.style.setProperty('--brand-mark', `url("${mark}")`);
   shadow.replaceChildren(style, root);
   return root;
 }
@@ -220,14 +224,14 @@ export function attach(win) {
     if (windows.get(win) === ctl) sidebar.bind();
   });
   added.push(
-    menu(doc, doc.getElementById('menu_ToolsPopup'), 'Paper Lens', [
+    menu(doc, doc.getElementById('menu_ToolsPopup'), productName, [
       ['打开侧边栏', () => ctl.show(true)],
       ['打开浮窗  Ctrl+/', () => ctl.show(false)],
       ['模型与提示词…', () => ctl.show(true, { settings: true })],
     ]),
   );
   added.push(
-    menu(doc, doc.getElementById('zotero-itemmenu'), 'Paper Lens', [
+    menu(doc, doc.getElementById('zotero-itemmenu'), productName, [
       ['询问所选文献', () => ctl.show(false)],
       ...config()
         .commands.filter((x) =>
@@ -292,9 +296,9 @@ function connectReader(id) {
     for (const c of [{ name: '提问' }, ...config().commands.filter((x) => x.mode === 'selection')]) {
       const b = el(doc, 'button');
       b.textContent = c.name;
-      b.title = c.prompt || 'Paper Lens';
+      b.title = c.prompt || productName;
       b.style.cssText =
-        'font:12px system-ui;cursor:pointer;padding:3px 7px;border:0;background:rgba(147,120,160,.14);color:inherit;border-radius:5px;width:auto;height:auto';
+        'font:12px system-ui;cursor:pointer;padding:3px 7px;border:0;background:rgba(27,152,132,.14);color:inherit;border-radius:5px;width:auto;height:auto';
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', (e) => {
         e.stopPropagation();
@@ -307,10 +311,15 @@ function connectReader(id) {
   register('renderToolbar', ({ reader, doc, append }) => {
     const b = el(doc, 'button');
     b.className = 'paper-lens-tools';
-    b.textContent = 'AI';
-    b.title = 'Paper Lens';
+    const icon = el(doc, 'img');
+    icon.src = mark;
+    icon.alt = '';
+    icon.width = icon.height = 20;
+    b.append(icon);
+    b.title = productName;
+    b.setAttribute('aria-label', productName);
     b.style.cssText =
-      'display:flex;align-items:center;justify-content:center;font:600 12px system-ui;color:#b46781;cursor:pointer;width:28px;height:25px';
+      'display:flex;align-items:center;justify-content:center;cursor:pointer;width:28px;height:25px';
     b.addEventListener('click', () => show(reader, {}));
     append(b);
   });
@@ -319,7 +328,7 @@ function connectReader(id) {
     if (!ann?.text) return;
     const sel = selection(reader, ann);
     append({
-      label: 'Paper Lens · 解释标注',
+      label: `${productName} · 解释标注`,
       onCommand: () => show(reader, { sel, command: 'explain' }),
     });
   });
@@ -339,7 +348,7 @@ export async function startup({ id, rootURI }) {
   await Zotero.PreferencePanes.register({
     pluginID: id,
     id: 'paper-lens-prefs',
-    label: 'Paper Lens',
+    label: productName,
     src: 'prefs.xhtml',
     image: 'icon.svg',
   });

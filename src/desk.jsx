@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
+import { productName } from './brand.js';
 import {
   MessageSquare,
   BookOpen,
@@ -164,7 +165,7 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
       <div class="desk-title">
         <div class="line">
           <span class="brand" />
-          <b>Paper Lens</b>
+          <b>{productName}</b>
           <span class="spacer" />
           <small>
             {tab === 'library'

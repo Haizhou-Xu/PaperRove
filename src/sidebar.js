@@ -1,3 +1,5 @@
+import { productName } from './brand.js';
+
 // Keep the sidebar buttons outside Zotero's sortable list of item sections.
 const locations = [
   ['zotero-view-item-sidenav', 'paper-lens-library-toggle'],
@@ -23,7 +25,7 @@ export function installSidebar(win, host, base, toggle, close) {
     }
     item-pane-sidenav .paper-lens-launcher { align-self:center; margin:2px; }
     .paper-lens-launcher:hover { background-color:rgba(128,128,128,.15); }
-    .paper-lens-launcher[aria-pressed=true] { background-color:rgba(178,78,113,.18); }
+    .paper-lens-launcher[aria-pressed=true] { background-color:rgba(24,156,137,.17); }
     .paper-lens-launcher:focus-visible { outline:2px solid AccentColor; outline-offset:-2px; }
     .paper-lens-launcher img { width:20px; height:20px; pointer-events:none; }
     .paper-lens-replaced { display:none !important; }
@@ -37,9 +39,9 @@ export function installSidebar(win, host, base, toggle, close) {
     button.type = 'button';
     button.id = id;
     button.className = 'paper-lens-launcher';
-    button.title = 'Paper Lens · 单击切换侧栏，右键切换浮窗';
+    button.title = `${productName} · 单击切换侧栏，右键切换浮窗`;
     button.setAttribute('tooltiptext', button.title);
-    button.setAttribute('aria-label', 'Paper Lens');
+    button.setAttribute('aria-label', productName);
     button.setAttribute('aria-controls', host.id);
     button.setAttribute('aria-pressed', String(active));
     button.tabIndex = 0;
@@ -134,8 +136,9 @@ export function installSidebar(win, host, base, toggle, close) {
       deck.classList.add('paper-lens-replaced');
       deck.parentNode.insertBefore(host, deck.nextSibling);
     }
+    // A long preview must not resize the PDF viewer and reset its scroll destination.
     host.style.cssText =
-      'display:block;position:relative;align-self:stretch;flex:1 1 0%;min-height:0;min-width:0;overflow:hidden';
+      'display:block;position:relative;align-self:stretch;flex:1 1 0%;min-height:0;min-width:0;contain:inline-size;overflow:hidden';
     return true;
   }
 

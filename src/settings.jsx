@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
+import { productName } from './brand.js';
 import {
   Plus,
   Trash2,
@@ -394,7 +395,7 @@ export function Settings({ win, back, saved, startCommand }) {
       <header>
         {back && <Icon icon={ChevronLeft} action={back} title="返回" />}
         <span class="brand" />
-        <b>Paper Lens</b>
+        <b>{productName}</b>
         <span class="spacer" />
         <small>v{version}</small>
       </header>

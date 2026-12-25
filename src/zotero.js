@@ -11,6 +11,7 @@ import {
 } from './core.js';
 import { escapeHTML, noteHTML, noteBody } from './notes.js';
 import { clearJobs } from './checkpoints.js';
+import { productName, readingTitle, readingTitles } from './brand.js';
 import { books, updateBooks, libraryMaterial, bookId } from './library.js';
 import { indexedPages, indexSent, givenSource } from './citations.js';
 const pref = 'paperLens.settings',
@@ -33,6 +34,7 @@ export function saveConfig(c) {
 }
 export const active = (c) => c.profiles.find((p) => p.id === c.active) || c.profiles[0];
 function realm(p) {
+  // Do not rename: Zotero's existing saved credentials are keyed by this realm.
   return 'Paper Lens ' + p.id + ' ' + endpoint(p.url);
 }
 function saved(p) {
@@ -566,9 +568,11 @@ export async function locateCitation(ref, hit, active = () => true) {
     /* Page-level navigation is still available without character coordinates. */
   }
   if (!active()) return;
-  if (reader.tabID) reader._window.Zotero_Tabs.select(reader.tabID);
+  const tabs = reader._window.Zotero_Tabs;
+  if (reader.tabID && tabs.selectedID !== reader.tabID) tabs.select(reader.tabID);
   reader._window.focus();
-  await reader.navigate(found ? { position: found.position } : { pageIndex });
+  if (found && pageNow(reader) !== n) await reader.navigate({ pageIndex });
+  if (active()) await reader.navigate(found ? { position: found.position } : { pageIndex });
   if (!found && !excerpt) {
     try {
       excerpt = (await pdfPages(pdf, [n], {}))[0]?.text || '';
@@ -600,7 +604,6 @@ function linksFor(m) {
     return dir ? `zotero://open-pdf/${dir}/items/${r.pdf}` : '';
   });
 }
-const readingTitle = 'Paper Lens · 精读笔记';
 export function readingNotes(ref) {
   if (!ref) return [];
   const owner = parentOf(itemOf(ref));
@@ -616,14 +619,18 @@ export async function appendReading(win, m) {
   const ref = m.refs[0],
     owner = parentOf(itemOf(ref));
   if (!owner?.isRegularItem() || !owner.isEditable()) throw Error('请先选择一篇可编辑的文献条目。');
-  const prior = readingNotes(ref).filter((n) => n.title === readingTitle);
-  if (prior.length > 1) throw Error('存在多份同名精读笔记，请先重命名。');
+  const prior = readingNotes(ref).filter((n) => readingTitles.has(n.title));
+  if (prior.length > 1) throw Error('存在多份新旧精读笔记，请先重命名并仅保留一份目标笔记。');
   const note = prior.length ? itemOf(prior[0]) : null;
   if (note && !note.isEditable()) throw Error('精读笔记只读。');
   const before = note?.getNote() || '';
   const section = noteBody(m, linksFor(m), true);
   if (before.includes(section)) throw Error('这条回答已在精读笔记中。');
-  if (!win.confirm(`为「${titleOf(owner)}」${note ? '追加到现有' : '新建'}「${readingTitle}」？`))
+  if (
+    !win.confirm(
+      `为「${titleOf(owner)}」${note ? '追加到现有' : '新建'}「${prior[0]?.title || readingTitle}」？`,
+    )
+  )
     return false;
   if (
     note &&
@@ -663,7 +670,7 @@ export async function saveNote(win, m, insert = false) {
   const parents = answers.map((a) => (a.refs?.length === 1 ? parentOf(itemOf(a.refs[0])) : null));
   const parent = parents[0] && parents.every((x) => x?.id === parents[0].id) ? parents[0] : null;
   const title = Array.isArray(m) ? '对话记录' : m.commandName || '问答';
-  const heading = `<h1>${escapeHTML(title)} · ${escapeHTML(parent ? titleOf(parent) : answers[0].refs?.[0]?.title || 'Paper Lens')}</h1>`;
+  const heading = `<h1>${escapeHTML(title)} · ${escapeHTML(parent ? titleOf(parent) : answers[0].refs?.[0]?.title || productName)}</h1>`;
   const html = heading + answers.map((a) => noteBody(a, linksFor(a), Array.isArray(m))).join('');
   if (
     !win.confirm(

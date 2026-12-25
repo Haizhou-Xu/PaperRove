@@ -1,4 +1,5 @@
-import { codexError, version } from './codex.js';
+import { codexError } from './codex.js';
+import { clientInfo } from './brand.js';
 
 async function* packets(chunks) {
   let tail = '';
@@ -63,7 +64,7 @@ export async function codexStream(chunks, write, { input, dir, profile, route, u
     expected = 1;
   const custom = route.custom || !!route.envKey;
   try {
-    await send('initialize', { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version } }, 1);
+    await send('initialize', { clientInfo }, 1);
     for await (const p of packets(chunks)) {
       if (p.method && p.id != null) throw Error('Codex 请求额外操作，已停止本次只读问答。');
       if (!p.method) {

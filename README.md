@@ -1,12 +1,12 @@
-# Paper Lens for Zotero
+# PaperRove for Zotero
 
 [![Zotero 10](https://img.shields.io/badge/Zotero-10-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/paper-lens)](https://github.com/Haizhou-Xu/paper-lens/releases/latest) [![Build](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml)
 
-**[下载 paper-lens.xpi](https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/paper-lens.xpi)** · [版本记录](https://github.com/Haizhou-Xu/paper-lens/releases) · [反馈问题](https://github.com/Haizhou-Xu/paper-lens/issues)
+**[下载 PaperRove](https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/paperrove.xpi)** · [版本记录](https://github.com/Haizhou-Xu/paper-lens/releases) · [反馈问题](https://github.com/Haizhou-Xu/paper-lens/issues)
 
 在 Zotero 内精读论文、回到原文核对引用、就证据继续追问，再把结论写入研究笔记。插件免费，无需激活。可连接自选 API、本地模型、官方命令行客户端和 CC Switch 本地路由。
 
-Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, follow citations back to the source, compare papers and save structured notes. Bring your own model provider. No subscription or credits are included.
+**Explore papers. Connect ideas.** PaperRove is a Chinese-language reading assistant for Zotero 10. Follow citations back to their sources, compare papers and save structured notes. Bring your own model provider. No subscription or credits are included.
 
 <p align="center"><img src="docs/reader.png" width="31%" alt="PDF 阅读与公式"/> <img src="docs/evidence.png" width="31%" alt="原文出处"/> <img src="docs/providers.png" width="31%" alt="接入方式"/></p>
 
@@ -14,23 +14,23 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 
 ## 安装与更新
 
-1. 从上方链接下载 `paper-lens.xpi`，不要解压。打开 Zotero → 工具 → 插件 → 齿轮 → 从文件安装插件。
-2. 在文献库顶部「新建笔记」按钮右侧，或右侧竖栏顶部，点红紫色圆环打开 Paper Lens。进入设置 → 模型，点「+」新建配置。「测试连接」会向所选服务发送一条简短消息，可能消耗额度。点「保存配置」应用更改。
+1. 下载 PaperRove 的 `.xpi` 文件，不要解压。打开 Zotero → 工具 → 插件 → 齿轮 → 从文件安装插件。
+2. 在文献库顶部「新建笔记」按钮右侧，或右侧竖栏顶部，点青绿色折页图标打开 PaperRove。进入设置 → 模型，点「+」新建配置。「测试连接」会向所选服务发送一条简短消息，可能消耗额度。点「保存配置」应用更改。
 3. 打开有文字层的 PDF，点「分析文献」。也可用 Ctrl+/ 或 ⌘+/ 打开浮窗。按回车发送，Shift+回车换行，Esc 停止。
 
-**已有 1.0.x**：手动覆盖安装一次，不用卸载。插件 ID 保持 `paper-lens@local.zotero`。从 1.1.0 起，Zotero 可以通过 GitHub Releases 的 `updates.json` 检查后续更新。自动安装取决于客户端设置与网络；这不是账号、密钥或会话的跨设备同步。
+**从 Paper Lens 升级**：2.0.2 起改名为 PaperRove。直接覆盖安装，不用卸载旧版。插件 ID `paper-lens@local.zotero`、更新地址、原有配置、已保存密钥的查找方式、历史和知识库路径均保持不变。自动更新取决于 GitHub 发布、客户端设置与网络；不进行账号、密钥或会话的跨设备同步。
 
 ## 2.0 阅读工作台
 
 <p align="center"><img src="docs/workbench.png" width="31%" alt="精读工作台"/> <img src="docs/notes.png" width="31%" alt="笔记"/> <img src="docs/library.png" width="31%" alt="本地知识库"/></p>
 
-2.0.1 可直接覆盖安装到 Zotero 10。文献库顶部工具栏和文献库、PDF 阅读器右侧竖栏的 Paper Lens 圆环可开关同一工作台，右键打开浮窗。点击 Zotero 的条目信息或笔记图标可切回原生内容，拖动 Zotero 分隔条可调整栏宽。PDF 右栏完全收起时，点击阅读器工具栏的「AI」也可打开工作台。
+文献库顶部工具栏和文献库、PDF 阅读器右侧竖栏的 PaperRove 折页图标可开关同一工作台，右键打开浮窗。点击 Zotero 的条目信息或笔记图标可切回原生内容，拖动 Zotero 分隔条可调整栏宽。PDF 右栏完全收起时，点击阅读器工具栏的同款图标也可打开工作台。
 
-![文献库工具栏：新建笔记右侧的 Paper Lens 圆环](docs/toolbar.png)
+![文献库工具栏：新建笔记右侧的 PaperRove 图标](docs/toolbar.png)
 
 - **模型管理中心**：设置 → 模型，点配置名左侧的筛选图标，按配置名、供应商或当前模型搜索。选中后点「保存配置」。底部模型菜单仍可跨配置直接切换。
 - **精读**：打开 PDF 可用科研精读、方法复现、实验审查、生存预测、审稿人模式和填充笔记。选中多篇文献后可做证据对比、文献矩阵或文献综述。「引用核对」汇总当前对话中的来源，点击查看原句或原页。精确匹配标记只验证原文位置，不验证论点是否正确。
-- **笔记**：可打开当前条目的子笔记，或在确认后把不同回答追加到同一份「Paper Lens · 精读笔记」。同名笔记超过一份时先重命名。也可以把回答单独保存；写入 Zotero 的内容可能由 Zotero 同步。
+- **笔记**：可打开当前条目的子笔记，或在确认后把不同回答追加到同一份「PaperRove · 精读笔记」。如果该条目已有「Paper Lens · 精读笔记」，会沿用原笔记，不自动改名。新旧名称同时存在时请先重命名多余的笔记，避免追加到错误目标。也可单独保存；写入 Zotero 的内容可能由 Zotero 同步。
 - **知识库**：在文献库中选中条目，点「加入或更新索引」并确认。在搜索框输入关键词后按回车或点放大镜，点匹配片段跳回 PDF。选择「基于结果提问」会再次确认，按字符预算发送问题、相关题名和最多 12 个匹配片段，不发送历史对话。中文和英文之间使用常见学术术语表扩展，不是任意语言的语义翻译。
 
 ### 本地索引与隐私
@@ -53,9 +53,9 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 | 本地 Claude Code、Antigravity | 先在对应 CLI 中登录。Antigravity 可点「获取模型」，Claude Code 可用 `auto` 或手填模型 ID。程序路径在「高级设置」 | 仅文字。Antigravity 支持流式显示 |
 | CC Switch | 在 CC Switch 启动路由或聚合，填本机根地址，例如 `http://127.0.0.1:15721`，选路由和模型 | 可以选 Codex Responses、Claude Messages、Chat、Gemini、Antigravity。版本及可转发账号由 CC Switch 和供应商决定 |
 
-API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。Paper Lens 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
+API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。PaperRove 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
 
-### Codex CLI 模型选择（2.0.1）
+### Codex CLI 模型选择
 
 新建 Codex 或 Claude Code 配置默认勾选「CLI 实时输出」。旧配置保留原模式，可在「设置 → 模型」手动打开。Codex 走临时只读 `app-server` 标准输入输出，Claude Code 读取 `stream-json` 增量，Antigravity 使用原有流式通道。旧客户端不兼容时关闭开关即可回到原模式，不会自动重复提交失败的请求。
 
@@ -112,6 +112,6 @@ npm test
 npm run build
 ```
 
-使用 Node.js 22。输出 `paper-lens.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件、`static/manifest.json` 和设置页版本，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
+使用 Node.js 22。输出 `paperrove.xpi`、兼容旧下载链接的同内容 `paper-lens.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件及 `static/manifest.json`，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
 
 在 macOS 的 Zotero 10.0.11 隔离配置中使用自制 20 页 PDF、模拟 API 和 CLI 测试替身验收了取字、引用、笔记、公式、智能追问和进程通信；已检测三个本地 CLI 程序路径。未使用真实用户账号自动发送付费请求。报告问题时请移除密钥、论文正文和个人信息。
