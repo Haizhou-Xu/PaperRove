@@ -2,7 +2,7 @@ import { useState, useRef, useEffect } from 'preact/hooks';
 import { Plus, Trash2, RefreshCw, Check, ChevronLeft, ArrowDownToLine } from 'lucide-preact';
 import { modes, commands, endpoint, request, templates } from './core.js';
 import { Select } from './select.jsx';
-import { isCLI, resolveCLI } from './cli.js';
+import { agyModelOptions, isCLI, resolveCLI, listAgyModels } from './cli.js';
 import { providers, routes, bases, checkProvider, wire } from './providers.js';
 import { uid, active, secret, storeKey, forget, saveConfig, config, clearHistory } from './zotero.js';
 export function Icon({ title, icon: I, action, disabled, children, cls = '' }) {
@@ -75,6 +75,11 @@ export function Settings({ win, back, saved, startCommand }) {
   const update = (patch) => C((v) => ({ ...v, ...patch }));
   const editP = (patch) => {
     const q = { ...p, ...patch };
+    if ('executable' in patch && patch.executable !== p.executable) {
+      resetRequest();
+      q.models = [];
+      q.modelLabels = {};
+    }
     if ('url' in patch) {
       K('');
       resetRequest();
@@ -100,6 +105,7 @@ export function Settings({ win, back, saved, startCommand }) {
       model: local ? 'auto' : '',
       name: providers[provider],
       models: [],
+      modelLabels: {},
       embedding: '',
       remember: false,
       stream: !local,
@@ -122,33 +128,39 @@ export function Settings({ win, back, saved, startCommand }) {
     return draft.current[q.id] ?? (existing(q) ? secret(existing(q)) : '');
   }
   async function test(list = false) {
+    if (ctrl.current) return;
+    const agyList = list && p.provider === 'agy';
     R(true);
-    M('连接中…');
+    M(agyList ? '正在读取模型列表…' : '连接中…');
     const ctl = new win.AbortController();
     ctrl.current = ctl;
-    const timer = setTimeout(() => ctl.abort(), isCLI(p) ? 120000 : 30000);
+    const timer = setTimeout(() => ctl.abort(), isCLI(p) && !list ? 120000 : 30000);
     try {
       const start = Date.now();
-      const result = await request(
-        p,
-        keyFor(p),
-        [{ role: 'user', content: 'Reply with OK.' }],
-        ctl.signal,
-        undefined,
-        list ? 'models' : 'chat/completions',
-      );
-      if (ctrl.current !== ctl || ctl.signal.aborted) return;
+      const result = agyList
+        ? await listAgyModels(p, ctl.signal)
+        : await request(
+            p,
+            keyFor(p),
+            [{ role: 'user', content: 'Reply with OK.' }],
+            ctl.signal,
+            undefined,
+            list ? 'models' : 'chat/completions',
+          );
+      if (ctrl.current !== ctl) return;
+      if (ctl.signal.aborted) throw Error('连接超时');
       if (list) {
-        if (!result.length) {
+        const patch = agyList ? result : { models: result };
+        if (!patch.models.length) {
           M('未返回模型，请手动填写模型 ID。');
           return;
         }
         C((prev) => ({
           ...prev,
-          profiles: prev.profiles.map((x) => (x.id === p.id ? { ...x, models: result } : x)),
+          profiles: prev.profiles.map((x) => (x.id === p.id ? { ...x, ...patch } : x)),
         }));
         setFetched((n) => n + 1);
-        M(`找到 ${result.length} 个模型`);
+        M(`找到 ${patch.models.length} 个模型`);
       } else M(`连接正常 · ${Date.now() - start} ms`);
     } catch (e) {
       if (ctrl.current === ctl) M(ctl.signal.aborted ? '连接超时' : e.message);
@@ -210,7 +222,7 @@ export function Settings({ win, back, saved, startCommand }) {
         {back && <Icon icon={ChevronLeft} action={back} title="返回" />}
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>1.1.0</small>
+        <small>1.1.1</small>
       </header>
       <div class="tabs">
         {Object.entries({
@@ -351,13 +363,33 @@ export function Settings({ win, back, saved, startCommand }) {
                 </div>
               </>
             )}
+            {p.provider === 'agy' && (
+              <div class="field">
+                <span>模型</span>
+                <Select
+                  key={p.id + ':agy:' + fetched}
+                  searchable
+                  openOnMount={fetched > 0}
+                  disabled={running}
+                  label="选择模型"
+                  value={p.model?.trim() || 'auto'}
+                  options={agyModelOptions(p)}
+                  action={() => test(true)}
+                  actionLabel={p.models?.length ? '刷新模型列表' : '获取模型'}
+                  onChange={(model) => {
+                    editP({ model });
+                    M('已选择，请保存');
+                  }}
+                />
+              </div>
+            )}
             <Field
-              name="模型名称"
+              name={p.provider === 'agy' ? '模型 ID' : '模型名称'}
               value={p.model}
               placeholder="填写模型 ID"
               set={(model) => editP({ model })}
             />
-            {!!p.models?.length && (
+            {p.provider !== 'agy' && !!p.models?.length && (
               <Select
                 key={p.id + ':' + fetched}
                 searchable
@@ -377,10 +409,10 @@ export function Settings({ win, back, saved, startCommand }) {
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
               )}
               <span class="spacer" />
-              {!isCLI(p) && (
+              {(!isCLI(p) || p.provider === 'agy') && (
                 <button class="soft" disabled={running} onClick={() => test(true)}>
                   <ArrowDownToLine size={13} />
-                  获取模型
+                  {p.provider === 'agy' && p.models?.length ? '刷新模型' : '获取模型'}
                 </button>
               )}
               <button class="soft" disabled={running} onClick={() => test()}>

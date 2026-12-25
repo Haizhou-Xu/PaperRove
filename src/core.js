@@ -1,5 +1,5 @@
 import { marker } from './citations.js';
-import { isCLI, localRequest } from './cli.js';
+import { agyModelOptions, isCLI, localRequest } from './cli.js';
 import { apiSpec, responseText, wire } from './providers.js';
 export const modes = {
   chat: '对话模式',
@@ -202,6 +202,15 @@ export function modelIDs(payload) {
 export function modelEntries(profiles) {
   const entries = [];
   for (const p of profiles) {
+    if (p.provider === 'agy') {
+      for (const [id, name] of agyModelOptions(p))
+        entries.push([
+          JSON.stringify([p.id, id]),
+          profiles.length === 1 ? name : `${p.name} · ${name}`,
+          id,
+        ]);
+      continue;
+    }
     const ids = modelIDs([p.model, ...(p.models || [])]);
     for (const model of ids)
       entries.push([
@@ -214,13 +223,23 @@ export function modelEntries(profiles) {
 export function switchModel(cfg, key) {
   const [id, model] = JSON.parse(key);
   const profile = cfg.profiles.find((p) => p.id === id);
-  if (!profile || !modelIDs([profile.model, ...(profile.models || [])]).includes(model))
+  if (
+    !profile ||
+    (!(isCLI(profile) && model === 'auto') &&
+      !modelIDs([profile.model, ...(profile.models || [])]).includes(model))
+  )
     throw Error('模型列表已改变，请重新选择。');
   return {
     ...cfg,
     active: id,
     profiles: cfg.profiles.map((p) =>
-      p.id !== id ? p : { ...p, model, models: modelIDs([...(p.models || []), p.model]) },
+      p.id !== id
+        ? p
+        : {
+            ...p,
+            model,
+            models: modelIDs([...(p.models || []), p.model]).filter((v) => !isCLI(p) || v !== 'auto'),
+          },
     ),
   };
 }

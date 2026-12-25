@@ -2,6 +2,27 @@ export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
 export const isCLI = (p) => Object.hasOwn(cliTools, p.provider || '');
 const trusted = new Set();
 const processes = new Set();
+// Discovery is separate from authorizing a prompt: it receives no paper or chat input.
+export function parseAgyModels(output) {
+  const models = new Map();
+  for (const raw of output.replace(/\x1b\[[0-9;]*m/g, '').split(/\r?\n/)) {
+    const row = raw
+      .trim()
+      .match(/^([A-Za-z0-9][A-Za-z0-9._:/+@-]{0,159})(?:\t+| {2,})([^\t\x00-\x1f]{1,180})$/);
+    if (!row || /^(?:id|model|auto|error|warning|info)$/i.test(row[1]) || models.has(row[1])) continue;
+    const label = row[2].trim();
+    if (label) models.set(row[1], label);
+  }
+  if (!models.size) throw Error('未取得可用模型，请在终端运行 agy models 检查登录和列表格式。');
+  return { models: [...models.keys()], modelLabels: Object.fromEntries(models) };
+}
+export function agyModelOptions(p) {
+  const ids = new Set(['auto', ...(p.models || []), p.model?.trim()]);
+  return [...ids].filter(Boolean).map((id) => {
+    const name = p.modelLabels?.[id];
+    return [id, id === 'auto' ? '自动（CLI 默认）' : typeof name === 'string' ? name : id, id];
+  });
+}
 export function stopLocal() {
   trusted.clear();
   for (const p of processes) p.kill().catch(() => {});
@@ -140,20 +161,30 @@ async function readPipe(pipe) {
   }
   return result.trim();
 }
+export async function listAgyModels(profile, signal) {
+  if (profile.provider !== 'agy') throw Error('只有 Antigravity CLI 支持 agy models。');
+  const output = await runCLI(profile, signal, ['models'], null);
+  return parseAgyModels(output);
+}
 export async function localRequest(profile, messages, signal) {
-  const args = cliArgs(profile),
-    input = cliInput(messages),
-    command = await resolveCLI(profile);
+  return runCLI(profile, signal, cliArgs(profile), cliInput(messages));
+}
+async function runCLI(profile, signal, args, input) {
+  const command = await resolveCLI(profile);
+  const listing = input === null;
+  const permission = listing ? 'models:' + command : command;
   if (signal?.aborted) throw Error('已停止');
-  if (!trusted.has(command)) {
+  if (!trusted.has(permission) && !trusted.has(command)) {
     const win = Zotero.getMainWindow();
     if (
       !win?.confirm(
-        `本次 Zotero 会话允许运行以下本地程序？\n${command}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
+        listing
+          ? `允许本次 Zotero 会话用以下程序查询模型列表？\n${command} models\n\n仅获取当前账号模型，可能联网，不发送提问或论文。`
+          : `本次 Zotero 会话允许运行以下本地程序？\n${command}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
       )
     )
       throw Error('已取消本地调用。');
-    trusted.add(command);
+    trusted.add(permission);
   }
   const dir = PathUtils.join(PathUtils.tempDir, 'paper-lens-' + crypto.randomUUID());
   await IOUtils.makeDirectory(dir, { permissions: 0o700, ignoreExisting: false });
@@ -200,7 +231,7 @@ export async function localRequest(profile, messages, signal) {
     if (signal?.aborted) stop();
     const send = async () => {
       try {
-        await child.stdin.write(input);
+        if (!listing) await child.stdin.write(input);
       } finally {
         await child.stdin.close();
       }
@@ -212,7 +243,9 @@ export async function localRequest(profile, messages, signal) {
       send(),
     ]);
     if (signal?.aborted) throw Error('已停止');
-    if (status.exitCode !== 0 || !out) {
+    if (listing && status.exitCode !== 0)
+      throw Error(`获取模型失败（退出码 ${status.exitCode}），请在终端运行 agy models 检查登录。`);
+    if (status.exitCode !== 0 || (!out && !listing)) {
       const tip = /unknown (argument|option)|unexpected argument|flag provided but not defined/i.test(
         err,
       )

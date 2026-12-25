@@ -28,7 +28,9 @@ export function Select({
     search = useRef(),
     id = useId();
   const filter = query.trim().toLowerCase();
-  const visible = filter ? entries.filter(([, text]) => text.toLowerCase().includes(filter)) : entries;
+  const visible = filter
+    ? entries.filter(([, text, alias]) => `${text} ${alias || ''}`.toLowerCase().includes(filter))
+    : entries;
   const active =
     cursor >= 0 && cursor < visible.length
       ? cursor
@@ -174,11 +176,11 @@ export function Select({
             </div>
           )}
           <div class="scroll choice-list" id={id} role="listbox" aria-label={label} ref={list}>
-            {visible.map(([key, text], index) => (
+            {visible.map(([key, text, alias], index) => (
               <button
                 type="button"
                 key={key}
-                title={text}
+                title={alias ? `${text} · ${alias}` : text}
                 role="option"
                 tabIndex={-1}
                 aria-selected={key === selected}
