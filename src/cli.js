@@ -45,6 +45,7 @@ export function cliArgs(p, route = { servers: [] }) {
   )
     throw Error('模型名称包含无效字符。');
   const model = id && id !== 'auto' ? ['--model', id] : [];
+  const effort = effortsFor(p).includes(p.effort) ? ['--effort', p.effort] : [];
   switch (p.provider) {
     case 'codex':
       return [
@@ -91,6 +92,7 @@ export function cliArgs(p, route = { servers: [] }) {
         'dontAsk',
         '--output-format',
         ...(p.cliStream ? ['stream-json', '--verbose', '--include-partial-messages'] : ['text']),
+        ...effort,
         ...model,
       ];
     case 'agy':
@@ -105,6 +107,7 @@ export function cliArgs(p, route = { servers: [] }) {
         'plan',
         '--sandbox',
         '--disable-slash-commands',
+        ...effort,
         ...model,
       ];
     default:
@@ -238,7 +241,7 @@ function agyFailure(reason) {
   return 'Antigravity 未完成本次请求，请检查模型、登录和网络。';
 }
 
-export async function readAgyResult(pipe, update = () => {}) {
+export async function readAgyResult(pipe, update = () => {}, observe = () => {}) {
   let buf = '',
     partial = '';
   function parseLine(line) {
@@ -261,6 +264,7 @@ export async function readAgyResult(pipe, update = () => {}) {
     }
     if (packet?.event !== 'result') return;
     const result = packet.result;
+    observe(result);
     if (result?.status !== 'SUCCESS') throw Error(agyFailure(result?.error || result?.status));
     const answer = typeof result.response === 'string' ? result.response.trim() : '';
     if (!answer) throw Error('Antigravity 返回了空回答，请重新测试连接。');
@@ -435,12 +439,18 @@ async function runCLI(profile, signal, args, input, update, route) {
       }
       if (profile.provider === 'claude' && !listing && profile.cliStream) {
         readPipe(child.stderr).catch(() => {});
-        const [answer] = await Promise.all([claudeStream(readChunks(child.stdout), update), send()]);
+        const [answer] = await Promise.all([
+          claudeStream(readChunks(child.stdout), update, profile.observeUsage),
+          send(),
+        ]);
         return answer;
       }
       if (profile.provider === 'agy' && !listing) {
         const errors = readPipe(child.stderr).catch(() => '');
-        const [answer] = await Promise.all([readAgyResult(child.stdout, update), send()]);
+        const [answer] = await Promise.all([
+          readAgyResult(child.stdout, update, profile.observeUsage),
+          send(),
+        ]);
         // A terminal result completes the turn even if a helper holds stderr open.
         if (answer !== undefined) return answer;
         throw Error(agyFailure(await errors));

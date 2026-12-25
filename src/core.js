@@ -3,6 +3,8 @@ import { localModelOptions, hasLocalCatalog, isCLI, localRequest } from './cli.j
 import { apiSpec, wire } from './providers.js';
 import { readReply } from './reply.js';
 import { retrieve } from './retrieval.js';
+import { meter } from './usage.js';
+import { record } from './metrics.js';
 export { rank } from './retrieval.js';
 export const modes = {
   chat: '对话模式',
@@ -301,7 +303,7 @@ export function switchModel(cfg, key) {
         : {
             ...p,
             model,
-            ...(p.provider === 'codex' && model !== p.model ? { effort: 'auto' } : {}),
+            ...(model !== p.model ? { effort: 'auto', contextWindow: 0 } : {}),
             models: modelIDs([...(p.models || []), p.model]).filter((v) => !isCLI(p) || v !== 'auto'),
           },
     ),
@@ -315,6 +317,26 @@ export async function request(
   update = () => {},
   kind = 'chat/completions',
 ) {
+  if (kind !== 'chat/completions' || profile.probe)
+    return transport(profile, key, messages, signal, update, kind);
+  const counter = meter(messages);
+  const observeUsage = (packet) => {
+    counter.read(packet);
+    if (packet?.tokenUsage) profile.onContext?.(counter.summary());
+  };
+  const answer = await transport({ ...profile, observeUsage }, key, messages, signal, update, kind);
+  const usage = counter.summary(answer);
+  record({
+    model:
+      profile.model === 'auto'
+        ? profile.detectedModel || profile.defaultModel || profile.name
+        : profile.model,
+    usage,
+  });
+  profile.onUsage?.(usage);
+  return answer;
+}
+async function transport(profile, key, messages, signal, update, kind) {
   if (isCLI(profile)) {
     if (kind !== 'chat/completions') throw Error('本地 CLI 不提供此接口。');
     return localRequest(profile, messages, signal, update);
@@ -363,7 +385,7 @@ export async function request(
     );
   if (kind === 'embeddings')
     return (await r.json()).data.sort((a, b) => a.index - b.index).map((v) => v.embedding);
-  return readReply(r, protocol, update, signal);
+  return readReply(r, protocol, update, signal, profile.observeUsage);
 }
 export function parseRange(text) {
   const set = new Set();

@@ -30,7 +30,15 @@ import {
   ClipboardCopy,
   ClipboardPaste,
   RotateCcw,
+  Bookmark,
+  ChartColumn,
 } from 'lucide-preact';
+import { Context, Insights } from './insights.jsx';
+import { record } from './metrics.js';
+import { estimate } from './usage.js';
+import { Shelf, useMarks } from './shelf.jsx';
+import { snapshot, updateMarks } from './bookmarks.js';
+import { effortsFor } from './codex.js';
 import {
   active,
   config,
@@ -124,6 +132,9 @@ export function Panel({ ctl, ctx, side, event }) {
   const profile = active(cfg),
     list = row.messages;
   const [codexInfo, setCodexInfo] = useState(null);
+  const [usage, setUsage] = useState(null),
+    marks = useMarks();
+  const marked = new Map(marks.map((b) => [b.id, b]));
   const hasCodex = cfg.profiles.some((p) => p.provider === 'codex');
   useEffect(() => {
     if (!hasCodex || view !== 'chat') return;
@@ -201,6 +212,28 @@ export function Panel({ ctl, ctx, side, event }) {
       settings();
       return;
     }
+    if (event.bookmark) {
+      const page = event.bookmark.position.pageIndex + 1,
+        text = event.bookmark.text;
+      const ref = ctx.refs[0];
+      if (ref && ctx.reader?.itemID === event.bookmark.id && Number.isSafeInteger(page)) {
+        const excerpt = snapshot(
+          {
+            id: uid(),
+            text: `${text}\n\n[1:${page}#1]`,
+            refs: [{ ...ref, pdf: ref.key, fragments: { [`${page}#1`]: text } }],
+            source: 'PDF 选文',
+          },
+          '',
+          text,
+        );
+        act(async () => {
+          await updateMarks((old) => [excerpt, ...old]);
+          V('shelf');
+        }, '选文已收藏到本机');
+      }
+      return;
+    }
     V('chat');
     if (event.sel) {
       A(event.sel);
@@ -241,10 +274,14 @@ export function Panel({ ctl, ctx, side, event }) {
       question: user.question,
       source: user.source,
       prompt: data.prompt,
+      profileId: data.profileId,
+      usage: data.usage,
+      effort: data.effort,
       refs: citedRefs(material.refs, body),
       selection: material.selection,
       rows,
     };
+    record({ reply: true });
     save({
       ...row,
       title: row.title === '新对话' ? user.text.slice(0, 42) : row.title,
@@ -264,7 +301,7 @@ export function Panel({ ctl, ctx, side, event }) {
     notify('');
     U(false);
     const cfg = config(),
-      p = { ...active(cfg) },
+      p = { ...withCodexInfo(active(cfg), codexInfo) },
       c = cfg.commands.find((x) => x.id === id);
     let source =
         override || c?.mode || (['full', 'search', 'collection', 'items'].includes(id) ? id : mode),
@@ -354,6 +391,7 @@ export function Panel({ ctl, ctx, side, event }) {
         const route = await currentRoute();
         p.expectedRoute = JSON.stringify(route);
         detectedModel = route.model;
+        p.detectedModel = detectedModel;
         if (signal.aborted) return;
       }
       const options = agent === 'web' ? { ...cfg, profiles: [{ ...p, embedding: '' }] } : cfg;
@@ -506,12 +544,29 @@ export function Panel({ ctl, ctx, side, event }) {
           )
         ) {
           copy(messages.map((m) => m.role + ': ' + m.content).join('\n\n'));
+          record({ question: true });
           B(data);
           D('');
         }
         return;
       }
       restartTimeout();
+      data.profileId = p.id;
+      if (effortsFor(p).includes(p.effort)) data.effort = p.effort;
+      const initial = {
+        input: estimate(messages) + 3,
+        output: 0,
+        estimated: true,
+        history: data.prompt.history,
+        source: user.source,
+      };
+      setUsage(initial);
+      p.onContext = (u) => {
+        if (!signal.aborted) setUsage({ ...initial, ...u });
+      };
+      p.onUsage = (u) => {
+        data.usage = u;
+      };
       P({
         progress: job ? [job.count, job.count + 1] : null,
         state: material.segmented
@@ -522,10 +577,12 @@ export function Panel({ ctl, ctx, side, event }) {
         user,
       });
       let lastPaint = 0;
+      record({ question: true });
       const answer = await request(p, secret(p), messages, signal, (text) => {
         const now = Date.now();
         if (!signal.aborted && now - lastPaint >= 60) {
           lastPaint = now;
+          setUsage((u) => (u?.estimated ? { ...initial, output: estimate(text) } : u));
           P({ user, text, refs: material.refs });
         }
       }).catch((e) => {
@@ -553,6 +610,7 @@ export function Panel({ ctl, ctx, side, event }) {
       if (job) setResume(recentJob(ctx.key) || null);
       task.current = null;
       clearTimeout(timeout);
+      setUsage(null);
       P(null);
     }
   }
@@ -601,6 +659,28 @@ export function Panel({ ctl, ctx, side, event }) {
       {cmd(id)?.name}
     </button>
   );
+  const shortcuts = (
+    <>
+      <Icon
+        title="我的书签"
+        icon={Bookmark}
+        disabled={locked}
+        action={() => {
+          notify('');
+          V('shelf');
+        }}
+      />
+      <Icon
+        title="使用统计"
+        icon={ChartColumn}
+        disabled={locked}
+        action={() => {
+          notify('');
+          V('insights');
+        }}
+      />
+    </>
+  );
   const controls = (
     <div class="line inputtools">
       {manual ? (
@@ -647,8 +727,33 @@ export function Panel({ ctl, ctx, side, event }) {
         </>
       )}
       <span class="spacer" />
+      {agent !== 'web' && profile.model && (
+        <Context
+          profile={withCodexInfo(profile, codexInfo)}
+          route={profile.provider === 'codex' ? codexInfo?.route : null}
+          cfg={cfg}
+          list={list}
+          draft={draft}
+          mode={mode}
+          selection={sel}
+          active={usage}
+          disabled={locked}
+          change={(effort) =>
+            act(() => {
+              const current = config();
+              const next = {
+                ...current,
+                profiles: current.profiles.map((q) => (q.id === profile.id ? { ...q, effort } : q)),
+              };
+              saveConfig(next);
+              C(next);
+            })
+          }
+        />
+      )}
       {!side && (
         <>
+          {shortcuts}
           <Icon icon={Clock} title="历史对话" disabled={locked} action={() => V('history')} />
           <Icon icon={PanelRight} title="侧边栏" action={() => ctl.display(true)} />
           <Icon icon={SlidersHorizontal} title="设置" disabled={locked} action={() => settings()} />
@@ -738,7 +843,11 @@ export function Panel({ ctl, ctx, side, event }) {
       class={'lens ' + (side ? 'side' : 'floating') + ' ' + cfg.theme + ' ' + cfg.paper}
       style={{ '--size': cfg.size + 'px' }}
     >
-      {view === 'settings' ? (
+      {view === 'shelf' ? (
+        <Shelf win={win} items={marks} back={open} open={ctl.openReader} act={act} />
+      ) : view === 'insights' ? (
+        <Insights win={win} back={open} act={act} bookmarks={marks} />
+      ) : view === 'settings' ? (
         <Settings
           win={win}
           back={open}
@@ -778,6 +887,7 @@ export function Panel({ ctl, ctx, side, event }) {
               >
                 {row.title}
               </button>
+              {shortcuts}
               <Icon title="设置" icon={SlidersHorizontal} disabled={locked} action={() => settings()} />
               <Icon title="浮窗" icon={PanelsTopLeft} action={() => ctl.display(false)} />
               <Icon title="关闭" icon={X} action={ctl.hide} />
@@ -874,6 +984,50 @@ export function Panel({ ctl, ctx, side, event }) {
                   <Message
                     key={m.id}
                     m={m}
+                    read={() => act(() => ctl.openReader(marked.get(m.id) || m))}
+                    excerpt={(text) =>
+                      act(async () => {
+                        if (!win.confirm('将所选回答片段和文献出处单独保存到本机书签？')) return false;
+                        const b = snapshot(
+                          {
+                            id: uid(),
+                            text,
+                            model: m.model,
+                            source: '回答选段',
+                            refs: (m.refs || []).map(({ library, key, pdf, title }) => ({
+                              library,
+                              key,
+                              pdf,
+                              title,
+                            })),
+                          },
+                          '',
+                          text,
+                        );
+                        await updateMarks((all) => [b, ...all]);
+                      }, '选段已加入本机书签')
+                    }
+                    bookmarked={marked.has(m.id)}
+                    bookmark={() =>
+                      act(
+                        async () => {
+                          if (marked.has(m.id)) {
+                            if (!win.confirm('从本机书签中移除这条回答？')) return false;
+                            await updateMarks((all) => all.filter((b) => b.id !== m.id));
+                          } else {
+                            if (
+                              !config().saveHistory &&
+                              !win.confirm('聊天历史已关闭。仍要单独在本机保存这条回答及其引用吗？')
+                            )
+                              return false;
+                            await updateMarks((all) =>
+                              all.some((b) => b.id === m.id) ? all : [snapshot(m), ...all],
+                            );
+                          }
+                        },
+                        marked.has(m.id) ? '已移除书签' : '已加入本机书签',
+                      )
+                    }
                     showSource={showSource}
                     act={act}
                     win={win}

@@ -13,6 +13,7 @@ export const effortNames = {
   high: '高',
   xhigh: '极高',
   max: '最高',
+  ultra: '超高',
 };
 
 export function codexCatalog(rows) {
@@ -44,6 +45,7 @@ export function codexCatalog(rows) {
           : id,
       efforts,
       default: item.isDefault === true,
+      context: Number(item.contextWindow) || 0,
     });
   }
   const models = [...byId.keys()];
@@ -52,11 +54,14 @@ export function codexCatalog(rows) {
     models,
     modelLabels: Object.fromEntries(models.map((id) => [id, byId.get(id).label])),
     modelEfforts: Object.fromEntries(models.map((id) => [id, byId.get(id).efforts])),
+    modelWindows: Object.fromEntries(models.map((id) => [id, byId.get(id).context])),
     defaultModel: models.find((id) => byId.get(id).default) || '',
   };
 }
 
 export function effortsFor(p) {
+  if (p.provider === 'agy') return ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  if (p.provider === 'claude') return ['low', 'medium', 'high', 'xhigh', 'max'];
   const id = p.model === 'auto' ? p.defaultModel : p.model;
   const list = p.provider === 'codex' ? p.modelEfforts?.[id] : null;
   return Array.isArray(list) ? list.filter((e) => Object.hasOwn(effortNames, e) && e !== 'auto') : [];

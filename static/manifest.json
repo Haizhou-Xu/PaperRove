@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "PaperRove",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "description": "文献精读、引用核对、笔记与本地知识库 | Explore papers. Connect ideas.",
   "author": "Haizhou-Xu",
   "homepage_url": "https://github.com/Haizhou-Xu/PaperRove",

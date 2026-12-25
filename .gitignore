@@ -8,3 +8,6 @@ SHA256SUMS
 .DS_Store
 *.sqlite*
 paper-lens-history.json
+paper-lens-library.json
+paperrove-bookmarks.json
+paperrove-metrics.json

@@ -1,4 +1,8 @@
-import { useState, useEffect, useRef } from 'preact/hooks';
+import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
+import { createPortal } from 'preact/compat';
+import { equationParts, taggedEquations } from './equations.js';
+import { previewEquation } from './zotero.js';
+import { effortNames } from './codex.js';
 import { productName } from './brand.js';
 import { Formula, tokens } from './math.jsx';
 import { Languages } from 'lucide-preact';
@@ -21,6 +25,9 @@ import {
   Zap,
   X,
   LocateFixed,
+  Bookmark,
+  BookOpen,
+  ListTree,
 } from 'lucide-preact';
 import { asCanvas, markdownSource } from './core.js';
 import { citationParts, citationLabel, givenSource } from './citations.js';
@@ -38,9 +45,152 @@ import {
   put,
 } from './zotero.js';
 import { Icon } from './settings.jsx';
-function renderText(text, refs, act, showSource) {
-  return citationParts(text).map((hit) => {
-    if (typeof hit === 'string') return hit;
+function EquationLink({ hit, source, fallback, act }) {
+  const [anchor, set] = useState(null),
+    [result, R] = useState(null),
+    timer = useRef(),
+    trigger = useRef();
+  const close = () => {
+    clearTimeout(timer.current);
+    set(null);
+    R(null);
+  };
+  const leave = () => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(close, 280);
+  };
+  const show = () => {
+    clearTimeout(timer.current);
+    if (anchor) return;
+    const el = trigger.current,
+      root = el.closest('.lens'),
+      a = el.getBoundingClientRect(),
+      b = root.getBoundingClientRect();
+    const w = Math.min(545, b.width - 18),
+      lower = a.top - b.top < b.height / 2;
+    set({
+      root,
+      style: {
+        width: w,
+        left: Math.max(8, Math.min(b.width - w - 10, a.left - b.left - w / 2 + a.width / 2)),
+        [lower ? 'top' : 'bottom']: lower ? a.bottom - b.top + 5 : b.bottom - a.top + 5,
+      },
+    });
+  };
+  useEffect(() => {
+    if (!anchor) return;
+    const win = anchor.root.ownerDocument.defaultView,
+      controller = new win.AbortController();
+    const esc = (e) => {
+      if (e.key === 'Escape') close();
+    };
+    win.addEventListener('keydown', esc, true);
+    const start = setTimeout(async () => {
+      try {
+        if (!source) throw Error('缺少唯一的文献出处。');
+        const info = await previewEquation(source, hit.number, controller.signal);
+        if (!controller.signal.aborted) R(info);
+      } catch (e) {
+        if (!controller.signal.aborted) R({ error: e.message || '未能预览 PDF。' });
+      }
+    }, 140);
+    return () => {
+      clearTimeout(timer.current);
+      clearTimeout(start);
+      controller.abort();
+      win.removeEventListener('keydown', esc, true);
+    };
+  }, [anchor]);
+  const jump = () => {
+    if (result?.page) {
+      act(() => go(source, result.page));
+      close();
+    } else show();
+  };
+  return (
+    <>
+      <button
+        class="eq-ref"
+        ref={trigger}
+        aria-expanded={!!anchor}
+        onMouseEnter={show}
+        onFocus={show}
+        onClick={jump}
+        onMouseLeave={leave}
+        onBlur={leave}
+      >
+        {hit.label}
+      </button>
+      {anchor &&
+        createPortal(
+          <section
+            class="eq-pop scroll"
+            style={anchor.style}
+            onMouseEnter={show}
+            onMouseLeave={leave}
+            onFocusIn={show}
+            onFocusOut={leave}
+          >
+            <div class="line">
+              <b>{hit.label}</b>
+              <span class="spacer" />
+              {result?.page && (
+                <button class="link" onClick={jump}>
+                  <LocateFixed size={13} />
+                  PDF 第 {result.page} 页
+                </button>
+              )}
+              <Icon title="关闭公式预览" icon={X} action={close} />
+            </div>
+            {!result ? (
+              <small>正在核对公式编号…</small>
+            ) : result.image ? (
+              <>
+                <img alt={'PDF 原文 · ' + hit.label} src={result.image} />
+                <small class="truncate">{source.title}</small>
+              </>
+            ) : (
+              <>
+                {fallback && (
+                  <>
+                    <Formula token={fallback} />
+                    <small>来源：回答中的编号公式</small>
+                  </>
+                )}
+                <small>{result.error}</small>
+              </>
+            )}
+          </section>,
+          anchor.root,
+        )}
+    </>
+  );
+}
+function renderText(text, refs, act, showSource, equations) {
+  const parts = citationParts(text);
+  return parts.map((hit, i) => {
+    if (typeof hit === 'string') {
+      if (!equations) return hit;
+      const source =
+        refs?.length === 1
+          ? refs[0]
+          : parts[i + 1]?.doc && !parts[i + 2]?.doc
+            ? refs?.[parts[i + 1].doc - 1]
+            : null;
+      return equationParts(hit).map((x, k) =>
+        typeof x === 'string' ? (
+          x
+        ) : (
+          <EquationLink
+            key={i + ':' + k}
+            hit={x}
+            source={source}
+            act={act}
+            fallback={equations.get(x.number)}
+          />
+        ),
+      );
+    }
     const ref = refs?.[hit.doc - 1];
     if (!ref)
       return hit.page ? (
@@ -177,12 +327,15 @@ export function SourcePreview({ citation, close, act, win }) {
   );
 }
 // Convert only supported tokens into nodes. Neither raw HTML nor model URLs are activated.
-export function markdown(text, refs, act, streaming = false, showSource) {
+export function markdown(text, refs, act, streaming = false, showSource, chapters) {
+  let equations;
   function walk(tokens, depth = 0) {
     if (depth > 20) return '';
     return tokens.map((t) => {
       const sub = () =>
-        t.tokens ? walk(t.tokens, depth + 1) : renderText(t.text || '', refs, act, showSource);
+        t.tokens
+          ? walk(t.tokens, depth + 1)
+          : renderText(t.text || '', refs, act, showSource, equations);
       switch (t.type) {
         case 'space':
           return null;
@@ -192,7 +345,9 @@ export function markdown(text, refs, act, streaming = false, showSource) {
           return <p>{sub()}</p>;
         case 'heading': {
           const Heading = `h${Math.max(2, Math.min(4, t.depth))}`;
-          return <Heading>{sub()}</Heading>;
+          const index = chapters?.length;
+          chapters?.push({ title: t.text.replace(/[*_`]/g, ''), depth: t.depth });
+          return <Heading data-section={index}>{sub()}</Heading>;
         }
         case 'strong':
           return <strong>{sub()}</strong>;
@@ -249,7 +404,9 @@ export function markdown(text, refs, act, streaming = false, showSource) {
     });
   }
   try {
-    return walk(tokens(markdownSource(text, streaming)));
+    const parsed = tokens(markdownSource(text, streaming));
+    if (!streaming) equations = taggedEquations(parsed);
+    return walk(parsed);
   } catch {
     return text;
   }
@@ -303,7 +460,60 @@ function Suggestion({ win, act, s, m, selection }) {
     </section>
   );
 }
-export function Message({ win, m, act, edit, remove, retry, disabled, showSource }) {
+export function useAnswer(m, act, showSource) {
+  return useMemo(() => {
+    const chapters = [];
+    const content =
+      m.role === 'user' || m.rows?.length
+        ? null
+        : markdown(m.text, m.refs, act, false, showSource, chapters);
+    return { content, chapters };
+  }, [m]);
+}
+export function Outline({ chapters, body, current }) {
+  if (!chapters.length) return null;
+  const base = Math.min(...chapters.map((h) => h.depth));
+  return (
+    <nav class="outline scroll" aria-label="章节目录">
+      {chapters.map((h, i) => (
+        <button
+          key={i}
+          aria-current={current === i ? 'location' : undefined}
+          style={{ paddingLeft: 9 + Math.min(3, h.depth - base) * 12 }}
+          onClick={() =>
+            body.current?.querySelector(`[data-section="${i}"]`)?.scrollIntoView({ block: 'start' })
+          }
+        >
+          {h.title}
+        </button>
+      ))}
+    </nav>
+  );
+}
+export function Message({
+  win,
+  m,
+  act,
+  edit,
+  remove,
+  retry,
+  disabled,
+  showSource,
+  read,
+  bookmark,
+  bookmarked,
+  excerpt,
+}) {
+  const { content, chapters } = useAnswer(m, act, showSource),
+    body = useRef();
+  const selected = useRef('');
+  function captureSelection() {
+    const sel = win.getSelection();
+    selected.current =
+      sel?.rangeCount && body.current?.contains(sel.getRangeAt(0).commonAncestorContainer)
+        ? sel.toString().trim()
+        : '';
+  }
   const user = m.role === 'user',
     sel = m.selection;
   const [viewPrompt, setViewPrompt] = useState(false),
@@ -381,12 +591,28 @@ export function Message({ win, m, act, edit, remove, retry, disabled, showSource
           <small>
             {m.source} · {m.prompt.history} 条历史消息
           </small>
+          {m.usage && (
+            <small>
+              {m.usage.estimated ? '估算' : '接口实报'} · 输入 {m.usage.input} · 输出 {m.usage.output}{' '}
+              Token{m.usage.reasoning != null ? ` · 其中推理 ${m.usage.reasoning}` : ''}
+              {m.effort ? ' · 思考强度 ' + effortNames[m.effort] : ''}
+            </small>
+          )}
           <p>{m.prompt.task}</p>
           <b>系统提示词</b>
           <p>{m.prompt.system}</p>
         </div>
       )}
-      <div class="content">
+      <div class="content" ref={body}>
+        {chapters.length > 1 && (
+          <details class="chapters">
+            <summary>
+              <ListTree size={14} />
+              章节目录 · {chapters.length}
+            </summary>
+            <Outline chapters={chapters} body={body} />
+          </details>
+        )}
         {user && m.quote && <blockquote>{m.quote}</blockquote>}
         {user && m.source && <small>{m.source}</small>}
         {user ? (
@@ -394,7 +620,7 @@ export function Message({ win, m, act, edit, remove, retry, disabled, showSource
         ) : m.rows?.length ? (
           m.rows.map((s, j) => <Suggestion key={j} win={win} s={s} m={m} act={act} />)
         ) : (
-          markdown(m.text, m.refs, act, false, showSource)
+          content
         )}
         {!user && sel && (
           <Suggestion
@@ -430,6 +656,41 @@ export function Message({ win, m, act, edit, remove, retry, disabled, showSource
             <Network size={14} />
             导出 Obsidian Canvas
           </button>
+        )}
+        {!user && (
+          <div class="line answer-actions">
+            <button
+              class="link"
+              onClick={bookmark}
+              aria-pressed={bookmarked}
+              title={bookmarked ? '移除书签' : '收藏回答'}
+            >
+              <Bookmark size={14} fill={bookmarked ? 'currentColor' : 'none'} />
+              {bookmarked ? '已收藏' : '收藏'}
+            </button>
+            <button
+              class="link"
+              title="收藏回答选段"
+              onMouseDown={captureSelection}
+              onClick={() => {
+                if (!selected.current) captureSelection();
+                const text = selected.current;
+                selected.current = '';
+                if (text) excerpt(text);
+                else
+                  act(() => {
+                    throw Error('请先在这条回答中选中一段文字。');
+                  });
+              }}
+            >
+              <TextCursorInput size={14} />
+              选段
+            </button>
+            <button class="link" onClick={read}>
+              <BookOpen size={14} />
+              独立阅读
+            </button>
+          </div>
         )}
       </div>
     </article>

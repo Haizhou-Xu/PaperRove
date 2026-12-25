@@ -54,7 +54,17 @@ export function apiSpec(profile, key, messages, kind, endpoint) {
     if (type !== 'chat' && type !== 'responses') throw Error('此协议不支持向量检索。');
     return { url: endpoint(base, 'embeddings'), headers, body: { model, input: messages } };
   }
-  if (type === 'chat') return { url: endpoint(base), headers, body: { model, stream, messages } };
+  if (type === 'chat')
+    return {
+      url: endpoint(base),
+      headers,
+      body: {
+        model,
+        stream,
+        messages,
+        ...(stream && profile.streamUsage ? { stream_options: { include_usage: true } } : {}),
+      },
+    };
   const system = messages
     .filter((m) => m.role === 'system')
     .map((m) => m.content)

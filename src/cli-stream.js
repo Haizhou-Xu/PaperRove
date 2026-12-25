@@ -1,4 +1,4 @@
-import { codexError } from './codex.js';
+import { codexError, effortsFor } from './codex.js';
 import { clientInfo } from './brand.js';
 
 async function* packets(chunks) {
@@ -23,7 +23,7 @@ function interrupted(error, text) {
   return error;
 }
 
-export async function claudeStream(chunks, update = () => {}) {
+export async function claudeStream(chunks, update = () => {}, observe = () => {}) {
   let text = '';
   try {
     for await (const p of packets(chunks)) {
@@ -38,6 +38,7 @@ export async function claudeStream(chunks, update = () => {}) {
         update(text);
       }
       if (p.type !== 'result') continue;
+      observe(p);
       if (
         p.is_error ||
         p.subtype !== 'success' ||
@@ -98,9 +99,14 @@ export async function codexStream(chunks, write, { input, dir, profile, route, u
           )
             throw Error('Codex 服务商或只读会话未通过核对，未发送正文。');
           threadId = r.thread.id;
+          const effort =
+            effortsFor(profile).includes(profile.effort) &&
+            (profile.model !== 'auto' || !route.model || route.model === profile.defaultModel)
+              ? profile.effort
+              : undefined;
           await send(
             'turn/start',
-            { threadId, input: [{ type: 'text', text: input, text_elements: [] }] },
+            { threadId, effort, input: [{ type: 'text', text: input, text_elements: [] }] },
             ++expected,
           );
         } else if (expected === 3) {
@@ -113,6 +119,7 @@ export async function codexStream(chunks, write, { input, dir, profile, route, u
       if (!threadId || v?.threadId !== threadId) continue;
       if (p.method === 'turn/started' && !turnId) turnId = v.turn?.id;
       if (!turnId || (v.turnId || v.turn?.id) !== turnId) continue;
+      if (p.method === 'thread/tokenUsage/updated') profile.observeUsage?.(v);
       if (p.method === 'item/agentMessage/delta' && typeof v.delta === 'string') {
         if (v.itemId !== itemId) {
           text = '';

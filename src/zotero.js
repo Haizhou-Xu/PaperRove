@@ -14,6 +14,7 @@ import { clearJobs } from './checkpoints.js';
 import { productName, readingTitle, readingTitles } from './brand.js';
 import { books, updateBooks, libraryMaterial, bookId } from './library.js';
 import { indexedPages, indexSent, givenSource } from './citations.js';
+import { equationBoxes } from './equations.js';
 const pref = 'paperLens.settings',
   keys = new Map();
 export const uid = () => Zotero.Utilities.generateObjectKey() + Date.now().toString(36);
@@ -206,6 +207,75 @@ async function pdfFor(item) {
 }
 function liveReader(id) {
   return Zotero.Reader?._readers?.find((r) => r.itemID === id && appOf(r)?.pdfDocument);
+}
+const labelCache = new WeakMap();
+export async function previewEquation(ref, id, signal) {
+  const pdf = ref?.pdf && Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf);
+  const reader = pdf && !pdf.deleted && liveReader(pdf.id),
+    inside = pdfView(reader)?._iframeWindow;
+  const doc = appOf(reader)?.pdfDocument;
+  if (!doc?.getPageData) throw Error('请先打开对应 PDF。');
+  const cu = Components.utils;
+  let labels = labelCache.get(doc);
+  if (!labels) {
+    labels = pdfPages(pdf, null, {})
+      .then((pages) => {
+        const index = new Map();
+        for (const { n, text } of pages) {
+          if (!n) continue;
+          for (const hit of text.matchAll(/[（(]\s*(\d{1,4}(?:\.\d{1,3})?[a-z]?)\s*[）)]/gi)) {
+            const key = hit[1].toLowerCase();
+            if (!index.has(key)) index.set(key, new Set());
+            index.get(key).add(n);
+          }
+        }
+        return index;
+      })
+      .catch((e) => {
+        labelCache.delete(doc);
+        throw e;
+      });
+    labelCache.set(doc, labels);
+  }
+  const candidates = (await labels).get(id) || new Set();
+  if (candidates.size > 24) throw Error('同号候选过多，无法唯一定位。');
+  let found;
+  for (const n of candidates) {
+    if (signal.aborted) return;
+    const data = await doc.getPageData(cu.cloneInto({ pageIndex: n - 1 }, inside));
+    for (const point of equationBoxes(data, id)) {
+      if (found) throw Error('存在多个同号公式，请核对原文。');
+      found = { ...point, n };
+    }
+  }
+  if (!found) throw Error('未能在 PDF 中定位此编号。');
+  if (signal.aborted) return;
+  // Render only a strip on a detached canvas in Zotero's own PDF.js frame.
+  const page = cu.waiveXrays(await doc.getPage(found.n));
+  const base = page.getViewport(cu.cloneInto({ scale: 1 }, inside));
+  const scale = Math.min(2.5, 1600 / base.width);
+  if (!Number.isFinite(scale) || scale <= 0 || base.rotation % 180)
+    throw Error('此页面方向不支持预览。');
+  const vp = page.getViewport(cu.cloneInto({ scale }, inside));
+  const [, y] = vp.convertToViewportPoint(found.x, found.y);
+  const top = Math.max(0, Math.round(y - 46 * scale)),
+    canvas = inside.document.createElement('canvas');
+  canvas.width = Math.ceil(vp.width);
+  canvas.height = Math.ceil(Math.min(92 * scale, vp.height - top));
+  const opts = cu.cloneInto({ transform: [1, 0, 0, 1, 0, -top] }, inside);
+  opts.canvasContext = canvas.getContext('2d');
+  opts.viewport = vp;
+  if (signal.aborted) return;
+  const task = page.render(opts),
+    cancel = () => task.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await task.promise;
+    return { page: found.n, image: canvas.toDataURL('image/png') };
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    canvas.width = 0;
+  }
 }
 // Zotero 10 reader page proxies don't expose PDF.js getTextContent().
 // Extract through the worker, then filter locally before constructing a model request.

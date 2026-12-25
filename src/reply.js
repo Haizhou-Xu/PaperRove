@@ -24,7 +24,7 @@ function completion(protocol, packet) {
   return reason === 'stop' || reason === 'STOP';
 }
 
-export async function readReply(response, protocol, update, signal) {
+export async function readReply(response, protocol, update, signal, observe = () => {}) {
   let answer = '',
     reader;
   const stream = response.headers.get('content-type')?.includes('event-stream');
@@ -33,6 +33,7 @@ export async function readReply(response, protocol, update, signal) {
       const packet = await response.json().catch(() => {
         throw Error('模型未返回有效的 JSON。');
       });
+      observe(packet);
       // Extract the partial text before validating the finish reason.
       if (!packet.error && !['response.failed', 'response.incomplete', 'error'].includes(packet.type))
         answer = responseText(protocol, packet);
@@ -41,11 +42,28 @@ export async function readReply(response, protocol, update, signal) {
       reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buf = '',
+        finished = false,
+        deadline,
         complete = false;
       while (!complete) {
-        const chunk = await reader.read().catch(() => {
-          throw Error('接收回答时连接中断。');
-        });
+        // Some compatible servers leave a connection open after the terminal choice.
+        let grace;
+        const read = reader.read();
+        const chunk = await (
+          finished
+            ? Promise.race([
+                read,
+                new Promise((resolve) => {
+                  grace = setTimeout(() => resolve({ done: true }), Math.max(0, deadline - Date.now()));
+                }),
+              ])
+            : read
+        )
+          .finally(() => clearTimeout(grace))
+          .catch(() => {
+            if (finished) return { done: true };
+            throw Error('接收回答时连接中断。');
+          });
         buf += decoder.decode(chunk.value, { stream: !chunk.done });
         if (chunk.done) buf += '\n';
         const lines = buf.split('\n');
@@ -65,17 +83,29 @@ export async function readReply(response, protocol, update, signal) {
           } catch {
             throw Error('流式回答格式异常，请重试或关闭流式输出。');
           }
-          if (!event.error && !['response.failed', 'response.incomplete', 'error'].includes(event.type))
+          observe(event);
+          if (
+            !finished &&
+            !event.error &&
+            !['response.failed', 'response.incomplete', 'error'].includes(event.type)
+          )
             answer += responseText(protocol, event, true);
           complete = completion(protocol, event);
+          // Chat usage can arrive after finish_reason in a separate event before [DONE].
+          if (protocol === 'chat' && complete) {
+            deadline ??= Date.now() + 1500;
+            finished = true;
+            complete = false;
+          }
+          if (finished && event.usage) complete = true;
           if (event.type === 'response.completed' && event.response)
             answer = responseText('responses', event.response) || answer;
           if (complete) break;
         }
         if (answer) update(answer);
-        if (chunk.done) break;
+        if (chunk.done || (finished && Date.now() >= deadline)) break;
       }
-      if (!complete) throw Error('连接已结束，但没有收到完整的结束信号。');
+      if (!complete && !finished) throw Error('连接已结束，但没有收到完整的结束信号。');
     }
     if (typeof answer !== 'string' || !answer.trim())
       throw Error('模型没有返回正文，请核对接口格式或关闭流式输出。');

@@ -7,6 +7,9 @@ import { Panel } from './panel.jsx';
 import { installSidebar } from './sidebar.js';
 import { clearJobs } from './checkpoints.js';
 import { flushBooks } from './library.js';
+import { loadMarks, flushMarks } from './bookmarks.js';
+import { openLongReader, closeReaders } from './reader.jsx';
+import { loadMetrics, observeReading, flushMetrics } from './metrics.js';
 import { Settings } from './settings.jsx';
 import { current, config, loadHistory, flush, saveConfig, clearIndex } from './zotero.js';
 const mark = 'data:image/svg+xml;base64,' + markBytes;
@@ -86,6 +89,7 @@ export function attach(win) {
       target.addEventListener(name, fn, capture);
       clean.push(() => target.removeEventListener(name, fn, capture));
     };
+  if (main || doc.getElementById('reader')) clean.push(observeReading(win));
   let ctx, event, offset, interval, split, sidebar;
   let sideWidth = config().width;
   function place() {
@@ -151,6 +155,7 @@ export function attach(win) {
     place();
   }
   const ctl = {
+    openReader: (m) => openLongReader(win, m, uiRoot),
     shown: false,
     side: true,
     drag(e) {
@@ -293,7 +298,11 @@ function connectReader(id) {
     box.className = 'paper-lens-tools';
     box.style.cssText =
       'display:flex;flex-wrap:wrap;gap:3px;align-items:center;padding:5px 6px;border-top:1px solid #8883;max-width:285px';
-    for (const c of [{ name: '提问' }, ...config().commands.filter((x) => x.mode === 'selection')]) {
+    for (const c of [
+      { name: '提问' },
+      { name: '收藏选文', bookmark: true },
+      ...config().commands.filter((x) => x.mode === 'selection'),
+    ]) {
       const b = el(doc, 'button');
       b.textContent = c.name;
       b.title = c.prompt || productName;
@@ -302,7 +311,10 @@ function connectReader(id) {
       b.addEventListener('mousedown', (e) => e.preventDefault());
       b.addEventListener('click', (e) => {
         e.stopPropagation();
-        show(reader, { sel, command: c.id });
+        if (c.bookmark) {
+          if ((reader._window || Zotero.getMainWindow()).confirm('将选文和文献出处保存到本机书签？'))
+            show(reader, { bookmark: sel });
+        } else show(reader, { sel, command: c.id });
       });
       box.append(b);
     }
@@ -340,6 +352,16 @@ export async function startup({ id, rootURI }) {
   if (!alive) return;
   document = Zotero.getMainWindow()?.document || Services.appShell.hiddenDOMWindow.document;
   try {
+    await loadMetrics();
+  } catch (e) {
+    Zotero.logError(e);
+  }
+  try {
+    await loadMarks();
+  } catch (e) {
+    Zotero.logError(e);
+  }
+  try {
     await loadHistory();
   } catch (e) {
     Zotero.logError(e);
@@ -372,6 +394,7 @@ export async function startup({ id, rootURI }) {
     if (win.location?.href.startsWith('chrome://zotero/content/note.xhtml')) attach(win);
 }
 export async function shutdown() {
+  closeReaders();
   clearJobs();
   stopLocal();
   clearIndex();
@@ -393,4 +416,6 @@ export async function shutdown() {
   delete Zotero.PaperLens;
   await flush();
   await flushBooks();
+  await flushMetrics();
+  await flushMarks();
 }

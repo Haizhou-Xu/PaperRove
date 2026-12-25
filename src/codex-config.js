@@ -55,6 +55,7 @@ export function codexRoute(text, hasEnv = () => false) {
     origin,
     path,
     model,
+    window: Number.isSafeInteger(c.model_context_window) ? c.model_context_window : 0,
     servers,
     envKey: key,
     missingEnv: !!key && !hasEnv(key),
@@ -68,6 +69,7 @@ export function configuredCatalog(route, data) {
     .filter((m) => m && (!m.visibility || m.visibility === 'list'))
     .map((m) => ({
       model: m.slug,
+      contextWindow: m.context_window,
       displayName: m.display_name,
       inputModalities: m.input_modalities,
       supportedReasoningEfforts: Array.isArray(m.supported_reasoning_levels)
@@ -118,6 +120,7 @@ export function withCodexInfo(p, info) {
       defaultModel: id || '',
       modelLabels: {},
       modelEfforts: {},
+      modelWindows: {},
     };
   if (!id) return route.custom ? { ...p, defaultModel: '' } : p;
   return { ...p, defaultModel: id, models: [...new Set([id, ...(p.models || [])])] };

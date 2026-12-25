@@ -174,7 +174,7 @@ export function Settings({ win, back, saved, startCommand }) {
     };
   }, [p.id, codex, tab, p.executable]);
   const chooseModel = (model) => {
-    editP({ model, effort: 'auto' });
+    editP({ model, effort: 'auto', contextWindow: 0 });
     setFailed(false);
     M('已选择，请保存');
   };
@@ -198,12 +198,17 @@ export function Settings({ win, back, saved, startCommand }) {
   const update = (patch) => C((v) => ({ ...v, ...patch }));
   const editP = (patch) => {
     const q = { ...p, ...patch };
+    if (q.model !== p.model || q.executable !== p.executable || q.url !== p.url) {
+      q.contextWindow = 0;
+      q.effort = 'auto';
+    }
     if ('executable' in patch && patch.executable !== p.executable) {
       resetRequest();
       q.models = [];
       q.modelLabels = {};
       q.defaultModel = '';
       q.modelEfforts = {};
+      q.modelWindows = {};
       q.effort = 'auto';
       setLogin('');
     }
@@ -239,6 +244,9 @@ export function Settings({ win, back, saved, startCommand }) {
       models: [],
       modelLabels: {},
       modelEfforts: {},
+      modelWindows: {},
+      contextWindow: 0,
+      streamUsage: false,
       localCatalog: false,
       catalogScope: '',
       defaultModel: '',
@@ -302,7 +310,7 @@ export function Settings({ win, back, saved, startCommand }) {
       const result = localList
         ? await listLocalModels(p, ctl.signal, info)
         : await request(
-            p,
+            { ...p, probe: true },
             keyFor(p),
             [{ role: 'user', content: `Reply with exactly ${probe} and nothing else.` }],
             ctl.signal,
@@ -701,6 +709,26 @@ export function Settings({ win, back, saved, startCommand }) {
               {!local && (
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
               )}
+              {wire(p) === 'chat' && p.stream && (
+                <CheckBox
+                  value={p.streamUsage}
+                  label="请求流式 Token 用量"
+                  change={(streamUsage) => editP({ streamUsage })}
+                />
+              )}
+              <Field
+                name="窗口上限"
+                type="number"
+                value={p.contextWindow || ''}
+                min="1"
+                max="100000000"
+                placeholder="自动检测 · Token"
+                set={(value) =>
+                  editP({
+                    contextWindow: Math.max(0, Math.min(100000000, Math.floor(Number(value) || 0))),
+                  })
+                }
+              />
               {(codex || p.provider === 'claude') && (
                 <CheckBox
                   label="CLI 实时输出"
