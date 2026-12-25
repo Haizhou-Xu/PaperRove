@@ -24,6 +24,23 @@ const concepts = [
   [/病理|切片/, ['pathology', 'histopatholog', 'whole slide', 'wsi']],
   [/可解释|解释性/, ['interpretab', 'explainab']],
 ];
+const translations = [
+  ['limitations?', '局限 不足 限制'],
+  ['ablation', '消融'],
+  ['dataset|cohort', '数据集 队列'],
+  ['method|architecture', '方法 架构'],
+  ['survival', '生存 预后'],
+  ['multimodal', '多模态 融合'],
+  ['baseline', '基线 对照'],
+  ['validation', '验证'],
+  ['result|finding', '结果 发现'],
+  ['conclusion', '结论'],
+  ['training', '训练'],
+  ['contribution|novelty', '贡献 创新'],
+  ['accuracy', '准确率'],
+  ['pathology', '病理'],
+  ['interpretability', '可解释性'],
+].map(([pattern, words]) => [new RegExp(`\\b(?:${pattern})s?\\b`), words.split(' ')]);
 
 function termsFor(query) {
   const terms = new Map();
@@ -31,7 +48,7 @@ function termsFor(query) {
     if (terms.size < 64 && !terms.has(term)) terms.set(term, weight);
   }
   const [question, ...history] = query.toLowerCase().split('\n');
-  for (const [pattern, words] of concepts)
+  for (const [pattern, words] of [...concepts, ...translations])
     if (pattern.test(question)) {
       for (const word of words) add(word, 2);
     }
@@ -58,7 +75,7 @@ function termsFor(query) {
   return terms;
 }
 
-export function retrieve(pages, query, limit) {
+export function retrieve(pages, query, limit, matchesOnly = false) {
   const docs = pages.map((x, index) => ({ x, index, t: x.text.toLowerCase(), score: 0, direct: false }));
   for (const [term, weight] of termsFor(query)) {
     let count = 0;
@@ -75,6 +92,7 @@ export function retrieve(pages, query, limit) {
   }
   const hits = docs.filter((d) => d.score > 0).sort((a, b) => b.score - a.score);
   const primary = hits.filter((d) => d.direct);
+  if (matchesOnly) return { pages: hits.slice(0, limit).map((d) => d.x), matched: hits.length };
   const selected = new Set(primary.slice(0, limit));
   // Include context around a short section heading, never mixing documents.
   for (const hit of primary) {

@@ -1,4 +1,5 @@
 import { codexError, effortsFor, loginState, queryCodexModels } from './codex.js';
+import { claudeStream, codexStream } from './cli-stream.js';
 import { codexGuards, codexRoute, configuredCatalog, rpcCatalog, routeTarget } from './codex-config.js';
 export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
 export const hasLocalCatalog = (p) => ['agy', 'codex'].includes(p.provider);
@@ -47,12 +48,12 @@ export function cliArgs(p, route = { servers: [] }) {
   switch (p.provider) {
     case 'codex':
       return [
-        'exec',
-        '--skip-git-repo-check',
-        '--ephemeral',
+        ...(p.cliStream
+          ? ['app-server', '--listen', 'stdio://']
+          : ['exec', '--skip-git-repo-check', '--ephemeral']),
         ...codexGuards(route),
-        '--sandbox',
-        'read-only',
+        '-c',
+        'sandbox_mode="read-only"',
         '--disable',
         'shell_tool',
         '--disable',
@@ -71,14 +72,11 @@ export function cliArgs(p, route = { servers: [] }) {
         'project_doc_max_bytes=0',
         '-c',
         'web_search="disabled"',
-        '--color',
-        'never',
         ...(effortsFor(p).includes(p.effort) &&
         (model.length || !route.model || route.model === p.defaultModel)
           ? ['-c', `model_reasoning_effort="${p.effort}"`]
           : []),
-        ...model,
-        '-',
+        ...(p.cliStream ? [] : ['--sandbox', 'read-only', '--color', 'never', ...model, '-']),
       ];
     case 'claude':
       return [
@@ -92,7 +90,7 @@ export function cliArgs(p, route = { servers: [] }) {
         '--permission-mode',
         'dontAsk',
         '--output-format',
-        'text',
+        ...(p.cliStream ? ['stream-json', '--verbose', '--include-partial-messages'] : ['text']),
         ...model,
       ];
     case 'agy':
@@ -127,7 +125,7 @@ function runtime() {
   return ChromeUtils.importESModule('resource://gre/modules/Subprocess.sys.mjs').Subprocess;
 }
 const home = () => Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
-async function currentRoute() {
+export async function currentRoute() {
   const root = Services.env.get('CODEX_HOME') || PathUtils.join(home(), '.codex');
   let text = '';
   try {
@@ -309,6 +307,8 @@ export async function listLocalModels(profile, signal, info) {
 }
 export async function localRequest(profile, messages, signal, update) {
   const route = profile.provider === 'codex' ? await currentRoute() : undefined;
+  if (route && profile.expectedRoute && profile.expectedRoute !== JSON.stringify(route))
+    throw Error('Codex 配置在分析期间发生变化，已暂停。请核对模型后重试。');
   return runCLI(
     profile,
     signal,
@@ -406,15 +406,24 @@ async function runCLI(profile, signal, args, input, update, route) {
       }
     };
     const execute = async () => {
-      if (listing && profile.provider === 'codex' && args[0] === 'app-server') {
+      if (profile.provider === 'codex' && args[0] === 'app-server') {
         const errors = readPipe(child.stderr).catch(() => '');
         try {
+          if (!listing)
+            return await codexStream(readChunks(child.stdout), (s) => child.stdin.write(s), {
+              input,
+              dir,
+              route,
+              profile,
+              update,
+            });
           return await queryCodexModels(
             readChunks(child.stdout),
             (s) => child.stdin.write(s),
             route.custom,
           );
         } catch (e) {
+          if (e.partial) throw e;
           const reason = await Promise.race([
             errors,
             new Promise((resolve) => setTimeout(() => resolve(''), 150)),
@@ -423,6 +432,11 @@ async function runCLI(profile, signal, args, input, update, route) {
         } finally {
           child.stdin.close().catch(() => {});
         }
+      }
+      if (profile.provider === 'claude' && !listing && profile.cliStream) {
+        readPipe(child.stderr).catch(() => {});
+        const [answer] = await Promise.all([claudeStream(readChunks(child.stdout), update), send()]);
+        return answer;
       }
       if (profile.provider === 'agy' && !listing) {
         const errors = readPipe(child.stderr).catch(() => '');

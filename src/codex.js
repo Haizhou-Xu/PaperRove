@@ -1,3 +1,5 @@
+import manifest from '../static/manifest.json' with { type: 'json' };
+export const version = manifest.version;
 // Codex exposes its current catalog through the local app-server stdio protocol.
 // Discovery never starts a thread, sends a task, or accesses authentication files.
 const validID = /^[a-zA-Z0-9][a-zA-Z0-9._:\/+@-]{0,159}$/;
@@ -109,7 +111,7 @@ export async function queryCodexModels(chunks, write, custom = false) {
   await send({
     method: 'initialize',
     id: expected,
-    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version: '1.1.5' } },
+    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version } },
   });
   for await (const part of chunks) {
     const lines = (value + part).split('\n');

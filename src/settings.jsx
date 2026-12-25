@@ -21,6 +21,7 @@ import {
   NotebookPen,
   PanelRight,
   LoaderCircle,
+  ListFilter,
 } from 'lucide-preact';
 import { modes, commands, endpoint, request, templates } from './core.js';
 import { Select } from './select.jsx';
@@ -33,7 +34,7 @@ import {
   checkCodexLogin,
   hasLocalCatalog,
 } from './cli.js';
-import { effortNames, effortsFor } from './codex.js';
+import { effortNames, effortsFor, version } from './codex.js';
 import { withCodexInfo } from './codex-config.js';
 import { providers, routes, bases, checkProvider, wire } from './providers.js';
 import {
@@ -119,6 +120,8 @@ export function Settings({ win, back, saved, startCommand }) {
     [route, setRoute] = useState(null),
     [advanced, setAdvanced] = useState(false),
     [editing, setEditing] = useState(false),
+    [overview, showOverview] = useState(false),
+    [filter, setFilter] = useState(''),
     [failed, setFailed] = useState(false);
   const draft = useRef({}),
     ctrl = useRef(),
@@ -132,6 +135,12 @@ export function Settings({ win, back, saved, startCommand }) {
   const modelOptions = catalog ? localModelOptions(p) : (p.models || []).map((id) => [id, id]);
   const selectedName = p.name === providers[p.provider] && c.profiles.length === 1 ? '默认配置' : p.name;
   const hasModels = !!p.models?.length;
+  const profiles = c.profiles.filter((x) =>
+    [x.name, providers[x.provider || 'chat'], x.model, x.defaultModel]
+      .join(' ')
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
+  );
   const apiMode = route?.custom || !!route?.envKey;
   const applyInfo = (info) => {
     setRoute(info.route);
@@ -169,6 +178,8 @@ export function Settings({ win, back, saved, startCommand }) {
     M('已选择，请保存');
   };
   function clearState() {
+    showOverview(false);
+    setFilter('');
     setEditing(false);
     setAdvanced(false);
     setLogin('');
@@ -234,6 +245,7 @@ export function Settings({ win, back, saved, startCommand }) {
       embedding: '',
       remember: false,
       stream: !local,
+      cliStream: provider === 'codex' || provider === 'claude',
       executable: '',
     });
   }
@@ -384,7 +396,7 @@ export function Settings({ win, back, saved, startCommand }) {
         <span class="brand" />
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>v1.1.5</small>
+        <small>v{version}</small>
       </header>
       <div class="tabs">
         {sections.map(([id, label, I]) => (
@@ -409,6 +421,16 @@ export function Settings({ win, back, saved, startCommand }) {
         {tab === 'api' && (
           <>
             <div class="line profile-bar">
+              <Icon
+                title="模型管理中心"
+                icon={ListFilter}
+                disabled={!!running}
+                cls={overview ? 'chosen' : ''}
+                action={() => {
+                  setFilter('');
+                  showOverview(!overview);
+                }}
+              />
               {editing ? (
                 <div class="rename">
                   <input
@@ -449,6 +471,42 @@ export function Settings({ win, back, saved, startCommand }) {
                 }}
               />
             </div>
+            {overview && (
+              <section class="profile-overview">
+                <div class="area-title">
+                  <span>模型管理中心</span>
+                  <small>{c.profiles.length} 个配置</small>
+                </div>
+                <input
+                  type="search"
+                  aria-label="搜索配置"
+                  placeholder="搜索供应商或模型"
+                  value={filter}
+                  onInput={(e) => setFilter(e.currentTarget.value)}
+                />
+                <div class="scroll profile-results">
+                  {profiles.map((x) => (
+                    <button
+                      type="button"
+                      key={x.id}
+                      aria-pressed={x.id === p.id}
+                      onClick={() => changeProfile(x.id)}
+                    >
+                      {isCLI(x) ? <Terminal size={16} /> : <Cloud size={16} />}
+                      <span>
+                        <b class="truncate">{x.name}</b>
+                        <small class="truncate">
+                          {providers[x.provider || 'chat']} ·{' '}
+                          {x.model === 'auto' ? x.defaultModel || '自动' : x.model || '未选模型'}
+                        </small>
+                      </span>
+                      {x.id === p.id && <Check size={15} />}
+                    </button>
+                  ))}
+                  {!profiles.length && <small>没有匹配的配置</small>}
+                </div>
+              </section>
+            )}
             <div class="connection-block">
               <div class="area-title">
                 <span>接入方式</span>
@@ -641,6 +699,13 @@ export function Settings({ win, back, saved, startCommand }) {
               )}
               {!local && (
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
+              )}
+              {(codex || p.provider === 'claude') && (
+                <CheckBox
+                  label="CLI 实时输出"
+                  value={p.cliStream}
+                  change={(cliStream) => editP({ cliStream })}
+                />
               )}
               {codex && hasModels && (
                 <small class="catalog-count">

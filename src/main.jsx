@@ -2,6 +2,8 @@ import { render } from 'preact';
 import { stopLocal } from './cli.js';
 import css from './style.css';
 import { Panel } from './panel.jsx';
+import { clearJobs } from './checkpoints.js';
+import { flushBooks } from './library.js';
 import { Settings } from './settings.jsx';
 import { current, config, loadHistory, flush, saveConfig, clearIndex } from './zotero.js';
 const html = 'http://www.w3.org/1999/xhtml',
@@ -370,6 +372,7 @@ export async function startup({ id, rootURI }) {
     if (win.location?.href.startsWith('chrome://zotero/content/note.xhtml')) attach(win);
 }
 export async function shutdown() {
+  clearJobs();
   stopLocal();
   clearIndex();
   ready = alive = false;
@@ -389,4 +392,5 @@ export async function shutdown() {
   prefRoots.clear();
   delete Zotero.PaperLens;
   await flush();
+  await flushBooks();
 }

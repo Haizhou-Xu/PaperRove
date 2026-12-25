@@ -55,7 +55,9 @@ import {
   summarizeParts,
 } from './core.js';
 import { Settings, Icon } from './settings.jsx';
-import { readCodexInfo } from './cli.js';
+import { readCodexInfo, currentRoute, isCLI } from './cli.js';
+import { Desk, DeskNav } from './desk.jsx';
+import { prepareJob, keepJob, recentJob, removeJob, clearContextJobs } from './checkpoints.js';
 import { withCodexInfo } from './codex-config.js';
 import { Select } from './select.jsx';
 import { Message, History, exportThread, markdown, SourcePreview } from './messages.jsx';
@@ -97,6 +99,7 @@ export function Panel({ ctl, ctx, side, event }) {
   const win = ctx.win,
     [cfg, C] = useState(config),
     [view, V] = useState('chat'),
+    [tab, setTab] = useState('chat'),
     [start, S] = useState(),
     [menu, U] = useState(false),
     [mode, F] = useState(ctx.refs[0]?.note ? 'note' : 'chat'),
@@ -105,6 +108,7 @@ export function Panel({ ctl, ctx, side, event }) {
     [draft, D] = useState(''),
     [pending, P] = useState(null),
     [interrupted, setInterrupted] = useState(null),
+    [resume, setResume] = useState(() => recentJob(ctx.key)),
     [citation, showSource] = useState(null),
     [status, N] = useState(''),
     [manual, B] = useState(null),
@@ -156,6 +160,9 @@ export function Panel({ ctl, ctx, side, event }) {
     U(false);
   }
   function fresh() {
+    setTab('chat');
+    clearContextJobs(ctx.key);
+    setResume(null);
     setInterrupted(null);
     showSource(null);
     H(empty(ctx));
@@ -187,6 +194,7 @@ export function Panel({ ctl, ctx, side, event }) {
   }, []);
   useEffect(() => {
     if (!event) return;
+    setTab('chat');
     C(config());
     if (event.settings) {
       settings();
@@ -255,7 +263,7 @@ export function Panel({ ctl, ctx, side, event }) {
     notify('');
     U(false);
     const cfg = config(),
-      p = active(cfg),
+      p = { ...active(cfg) },
       c = cfg.commands.find((x) => x.id === id);
     let source =
         override || c?.mode || (['full', 'search', 'collection', 'items'].includes(id) ? id : mode),
@@ -314,6 +322,8 @@ export function Panel({ ctl, ctx, side, event }) {
       else return notify('请在 PDF 选文菜单中选择命令。');
     }
     if (source === 'image' && agent === 'web') return notify('网页中转不支持图片。');
+    if (source === 'image' && isCLI(p))
+      return notify('本地 CLI 仅支持文字。请选择多模态 API，或在精读页使用本地 OCR。');
     const range = source === 'range' ? win.prompt('输入 PDF 页码（从 1 开始）', '1-3') : null;
     if (source === 'range' && !range) return;
     if (
@@ -329,6 +339,7 @@ export function Panel({ ctl, ctx, side, event }) {
     task.current = ctlr;
     P({ state: '读取材料…' });
     let timed = false;
+    let job, detectedModel;
     let timeout;
     function restartTimeout() {
       clearTimeout(timeout);
@@ -339,6 +350,12 @@ export function Panel({ ctl, ctx, side, event }) {
     }
     restartTimeout();
     try {
+      if (agent !== 'web' && p.provider === 'codex') {
+        const route = await currentRoute();
+        p.expectedRoute = JSON.stringify(route);
+        detectedModel = route.model;
+        if (signal.aborted) return;
+      }
       const options = agent === 'web' ? { ...cfg, profiles: [{ ...p, embedding: '' }] } : cfg;
       const material = await collect(
         now,
@@ -350,18 +367,57 @@ export function Panel({ ctl, ctx, side, event }) {
         selection,
         range,
         signal,
-        id === 'analyze' || id === 'reviewer',
+        [
+          'analyze',
+          'reviewer',
+          'matrix',
+          'compare',
+          'methods',
+          'validation',
+          'survival',
+          'deepread',
+          'summary',
+          'fill',
+        ].includes(id),
       );
       if (signal.aborted) return;
+      if (source === 'image' || source === 'library') {
+        const target =
+          agent === 'web'
+            ? '系统剪贴板'
+            : `${p.name} · ${p.model === 'auto' ? detectedModel || '自动' : p.model}`;
+        const details =
+          source === 'image'
+            ? `第 ${material.page} 页整页截图`
+            : `本地索引：${material.coverage}\n${material.refs.map((r) => r.title.slice(0, 80)).join('\n')}`;
+        if (!win.confirm(`${details}\n\n将以上材料和问题交给 ${target}？`) || signal.aborted) return;
+      }
       if (material.parts) {
         const parts = material.parts;
         if (agent === 'web') throw Error('全文超过网页中转材料上限，请提高字符上限或改用指定页码。');
         if (parts.length > 24 || cfg.budget / parts.length < 200)
           throw Error('全文分段过多，请提高材料字符上限或缩小阅读范围。');
+        const plan = await prepareJob({
+          context: ctx.key,
+          id,
+          question,
+          parts,
+          refs: material.refs,
+          task: instruction,
+          cfg,
+          profile: p,
+          route: p.expectedRoute,
+          crypto: win.crypto,
+        });
+        if (signal.aborted) return;
+        const done = plan.notes.length;
         const approved = win.confirm(
-          `全文超过 ${cfg.budget.toLocaleString()} 字符。将把全部可提取文字分 ${parts.length} 段发给 ${p.model}，再汇总为一份分析。共 ${parts.length + 1} 次模型请求，可能额外计费。继续吗？`,
+          `全文超过 ${cfg.budget.toLocaleString()} 字符，共 ${parts.length} 段。${done ? `已完成 ${done} 段，跳过已完成的部分。` : ''}将发送至 ${p.model === 'auto' ? detectedModel || p.name : p.model}，含最终汇总还需 ${parts.length + 1 - done} 次模型请求，可能额外计费。继续吗？`,
         );
         if (!approved || signal.aborted) return;
+        job = plan;
+        keepJob(job);
+        setResume(null);
         const key = secret(p);
         const notes = await summarizeParts(
           parts,
@@ -369,10 +425,14 @@ export function Panel({ ctl, ctx, side, event }) {
           instruction,
           (text, prompt, i) => {
             restartTimeout();
-            P({ state: `分析全文 · ${material.coverage} · 第 ${i + 1}/${parts.length} 段` });
+            P({
+              state: `分析全文 · ${material.coverage} · 第 ${i + 1}/${parts.length} 段`,
+              progress: [i, parts.length + 1],
+            });
             return request(p, key, makeMessages(cfg, [], prompt, { text }), signal);
           },
           signal,
+          job.notes,
         );
         if (signal.aborted) return;
         Object.assign(material, notes, { parts: null, segmented: true });
@@ -424,13 +484,18 @@ export function Panel({ ctl, ctx, side, event }) {
           .filter(Boolean)
           .join(' · '),
       };
-      const messages = makeMessages(cfg, base, instruction, material);
+      const messages = makeMessages(
+        cfg,
+        ['image', 'library'].includes(source) ? [] : base,
+        instruction,
+        material,
+      );
       const data = {
         user,
         base,
         material,
         type: id,
-        model: agent === 'web' ? '网页 AI' : p.model === 'auto' ? p.name : p.model,
+        model: agent === 'web' ? '网页 AI' : p.model === 'auto' ? detectedModel || p.name : p.model,
         commandName: c?.name || '问答',
         prompt: { task: instruction, system: messages[0].content, history: messages.length - 2 },
       };
@@ -448,6 +513,7 @@ export function Panel({ ctl, ctx, side, event }) {
       }
       restartTimeout();
       P({
+        progress: job ? [job.count, job.count + 1] : null,
         state: material.segmented
           ? '正在汇总各段证据…'
           : p.provider === 'agy'
@@ -474,10 +540,17 @@ export function Panel({ ctl, ctx, side, event }) {
         throw e;
       });
       if (answer === null) return;
-      if (!signal.aborted) finish(data, answer);
+      if (!signal.aborted) {
+        finish(data, answer);
+        if (job) {
+          removeJob(job);
+          setResume(null);
+        }
+      }
     } catch (e) {
       notify(timed ? '响应超时' : signal.aborted ? '已停止' : e.message || String(e));
     } finally {
+      if (job) setResume(recentJob(ctx.key) || null);
       task.current = null;
       clearTimeout(timeout);
       P(null);
@@ -684,6 +757,7 @@ export function Panel({ ctl, ctx, side, event }) {
           back={open}
           reset={(r) => (r ? H(r) : fresh())}
           choose={(r) => {
+            setTab('chat');
             setInterrupted(null);
             H(r);
             open();
@@ -714,127 +788,188 @@ export function Panel({ ctl, ctx, side, event }) {
               {input}
             </>
           )}
-          {(side || list.length > 0 || pending || interrupted) && (
-            <main
-              ref={scroll}
-              class="scroll"
-              onScroll={(e) => {
-                const el = e.currentTarget;
-                followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45;
-                setAway(!followBottom.current);
+          {side && (
+            <DeskNav
+              tab={tab}
+              locked={locked}
+              select={(key) => {
+                setTab(key);
+                U(false);
+                showSource(null);
+                setAway(false);
               }}
-              onClick={() => U(false)}
-            >
-              {!list.length && !pending && !interrupted && side && (
-                <div class="welcome">
-                  <div class="brand" />
-                  <b>{ctx.refs[0]?.note ? '笔记助手' : ctx.refs.length ? '阅读助手' : 'Paper Lens'}</b>
-                  {ctx.refs.length ? (
-                    <>
-                      <div class="docTitle">{ctx.title}</div>
-                      <div class="starters">
-                        {ctx.refs[0]?.note ? (
-                          <>
-                            {button('polish', PenLine)}
-                            {button('continue', FileText)}
-                          </>
-                        ) : ctx.refs.length > 1 ? (
-                          <>
-                            {button('matrix', Table2)}
-                            {button('review', Library)}
-                            {button('tags', PenLine)}
-                          </>
-                        ) : (
-                          <>
-                            {button('skim', ScanText)}
-                            {button('analyze', BookOpen)}
-                            {button('reviewer', ClipboardCheck)}
-                            {button('questions', ScanSearch)}
-                            {button('outline', ListTree)}
-                            {button('mark', Highlighter)}
-                          </>
-                        )}
-                      </div>
-                    </>
-                  ) : null}
-                  {!profile.model && (
-                    <button class="link" onClick={() => settings()}>
-                      配置对话模型
-                    </button>
-                  )}
-                </div>
-              )}
-              {list.map((m, i) => (
-                <Message
-                  key={m.id}
-                  m={m}
-                  showSource={showSource}
-                  act={act}
-                  win={win}
-                  disabled={locked}
-                  edit={() => {
-                    D(m.question || m.text);
-                    F(m.mode || 'chat');
-                    entry.current.focus();
-                  }}
-                  remove={() => {
-                    if (win.confirm('删除这一轮问答？'))
-                      save({
-                        ...row,
-                        messages: list.filter((_, j) => Math.floor(j / 2) !== Math.floor(i / 2)),
-                      });
-                  }}
-                  retry={
-                    i === list.length - 1 && i > 0
-                      ? () => {
-                          const prev = list[i - 1];
-                          run(prev.command, prev.question, m.selection, true, prev.mode);
-                        }
-                      : null
-                  }
-                />
-              ))}
-              {interrupted && (
-                <article class="interrupted">
-                  <div class="line">
-                    <b role="alert">回答不完整 · 未保存</b>
-                    <span class="spacer" />
-                    <Icon
-                      icon={ClipboardCopy}
-                      title="复制已收到的文字"
-                      action={() => act(() => copy(interrupted.text), '已复制片段')}
-                    />
-                    <Icon icon={X} title="关闭未完成的回答" action={() => setInterrupted(null)} />
+            />
+          )}
+          {side && tab !== 'chat' ? (
+            <Desk
+              key={tab}
+              tab={tab}
+              ctx={ctx}
+              list={list}
+              cmd={cmd}
+              act={act}
+              notify={notify}
+              showSource={showSource}
+              run={(id) => {
+                setTab('chat');
+                run(id);
+              }}
+              ask={(q) => {
+                setTab('chat');
+                run('', q, null, false, 'library');
+              }}
+            />
+          ) : (
+            (side || list.length > 0 || pending || interrupted || resume) && (
+              <main
+                ref={scroll}
+                class="scroll"
+                onScroll={(e) => {
+                  const el = e.currentTarget;
+                  followBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 45;
+                  setAway(!followBottom.current);
+                }}
+                onClick={() => U(false)}
+              >
+                {!list.length && !pending && !interrupted && !resume && side && (
+                  <div class="welcome">
+                    <div class="brand" />
+                    <b>{ctx.refs[0]?.note ? 'Paper Lens · 笔记' : 'Paper Lens'}</b>
+                    {ctx.refs.length ? (
+                      <>
+                        <div class="docTitle">{ctx.title}</div>
+                        <div class="starters">
+                          {ctx.refs[0]?.note ? (
+                            <>
+                              {button('polish', PenLine)}
+                              {button('continue', FileText)}
+                            </>
+                          ) : ctx.refs.length > 1 ? (
+                            <>
+                              {button('matrix', Table2)}
+                              {button('review', Library)}
+                              {button('tags', PenLine)}
+                            </>
+                          ) : (
+                            <>
+                              {button('skim', ScanText)}
+                              {button('analyze', BookOpen)}
+                              {button('reviewer', ClipboardCheck)}
+                              {button('questions', ScanSearch)}
+                              {button('outline', ListTree)}
+                              {button('mark', Highlighter)}
+                            </>
+                          )}
+                        </div>
+                      </>
+                    ) : null}
+                    {!profile.model && (
+                      <button class="link" onClick={() => settings()}>
+                        配置对话模型
+                      </button>
+                    )}
                   </div>
-                  <small>{interrupted.reason}</small>
-                  <div class="scroll partial-text">{interrupted.text}</div>
-                  <button class="link" onClick={() => run(...interrupted.args)}>
-                    <RotateCcw size={14} />
-                    重新请求
-                  </button>
-                </article>
-              )}
-              {pending && (
-                <article class="assistant generating" aria-busy="true">
-                  <div class="line by">
-                    <span class="brand" />
-                    <small>
-                      {pending.user ? `${pending.user.text} · ${pending.user.source}` : pending.state}
-                    </small>
-                  </div>
-                  {pending.text ? (
-                    <div class="content">
-                      {markdown(pending.text, pending.refs, act, true, showSource)}
+                )}
+                {list.map((m, i) => (
+                  <Message
+                    key={m.id}
+                    m={m}
+                    showSource={showSource}
+                    act={act}
+                    win={win}
+                    disabled={locked}
+                    edit={() => {
+                      D(m.question || m.text);
+                      F(m.mode || 'chat');
+                      entry.current.focus();
+                    }}
+                    remove={() => {
+                      if (win.confirm('删除这一轮问答？'))
+                        save({
+                          ...row,
+                          messages: list.filter((_, j) => Math.floor(j / 2) !== Math.floor(i / 2)),
+                        });
+                    }}
+                    retry={
+                      i === list.length - 1 && i > 0
+                        ? () => {
+                            const prev = list[i - 1];
+                            run(prev.command, prev.question, m.selection, true, prev.mode);
+                          }
+                        : null
+                    }
+                  />
+                ))}
+                {resume && !pending && !manual && (
+                  <article class="resume-job">
+                    <div class="line">
+                      <b>
+                        {cmd(resume.id)?.name} · 已完成 {resume.notes.length}/{resume.count} 段
+                      </b>
+                      <span class="spacer" />
+                      <Icon
+                        title="丢弃分析进度"
+                        icon={X}
+                        action={() => {
+                          removeJob(resume);
+                          setResume(recentJob(ctx.key) || null);
+                        }}
+                      />
                     </div>
-                  ) : (
-                    <Waiting
-                      label={pending.user ? pending.state : '正在处理…'}
-                      onStop={() => task.current?.abort()}
-                    />
-                  )}
-                </article>
-              )}
-            </main>
+                    <progress value={resume.notes.length} max={resume.count + 1} />
+                    <button class="link" onClick={() => run(resume.id, resume.question)}>
+                      <RotateCcw size={14} />
+                      {resume.notes.length === resume.count ? '继续汇总' : '继续分析'}
+                    </button>
+                  </article>
+                )}
+                {interrupted && (
+                  <article class="interrupted">
+                    <div class="line">
+                      <b role="alert">回答不完整 · 未保存</b>
+                      <span class="spacer" />
+                      <Icon
+                        icon={ClipboardCopy}
+                        title="复制已收到的文字"
+                        action={() => act(() => copy(interrupted.text), '已复制片段')}
+                      />
+                      <Icon icon={X} title="关闭未完成的回答" action={() => setInterrupted(null)} />
+                    </div>
+                    <small>{interrupted.reason}</small>
+                    <div class="scroll partial-text">{interrupted.text}</div>
+                    {!resume && (
+                      <button class="link" onClick={() => run(...interrupted.args)}>
+                        <RotateCcw size={14} />
+                        重新请求
+                      </button>
+                    )}
+                  </article>
+                )}
+                {pending && (
+                  <article class="assistant generating" aria-busy="true">
+                    {pending.progress && (
+                      <progress value={pending.progress[0]} max={pending.progress[1]} />
+                    )}
+                    <div class="line by">
+                      <span class="brand" />
+                      <small>
+                        {pending.user ? `${pending.user.text} · ${pending.user.source}` : pending.state}
+                      </small>
+                    </div>
+                    {pending.text ? (
+                      <div class="content">
+                        {markdown(pending.text, pending.refs, act, true, showSource)}
+                      </div>
+                    ) : (
+                      <Waiting
+                        label={pending.user ? pending.state : '正在处理…'}
+                        onStop={() => task.current?.abort()}
+                      />
+                    )}
+                  </article>
+                )}
+              </main>
+            )
           )}
           {away && !citation && (
             <Icon
@@ -869,7 +1004,7 @@ export function Panel({ ctl, ctx, side, event }) {
               ))}
             </div>
           )}
-          {side ? (
+          {side && tab !== 'chat' ? null : side ? (
             <div class="bottom">
               <div class="line quick">
                 <button disabled={locked} onClick={() => U(menu ? false : 'commands')}>

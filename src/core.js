@@ -16,6 +16,7 @@ export const modes = {
   image: '本页截图',
   items: '选中条目',
   collection: '当前分类',
+  library: '本地知识库',
   annotations: '文献标注',
   note: '笔记内容',
 };
@@ -87,6 +88,38 @@ export const commands = [
   ],
   ['analyze', '分析文献', 'full', analysisPrompt],
   [
+    'deepread',
+    '科研精读',
+    'full',
+    `写一份证据可核对的研究笔记，先用两句话给出核心发现和证据边界。按以下结构展开：
+## 研究问题与缺口
+解释现有工作解决了什么、为什么仍不足，区分作者的动机与实验证明。
+## 方法与创新
+沿输入、关键变换、输出解释方法，列出新增机制、相近基线和相应消融证据。
+## 结果与可信度
+用表格给出数据集、样本单位、划分方式、指标方向、主结果、最强可比基线及不确定性。不可比时标明原因。
+## 局限与后续问题
+区分作者承认的局限、读者推测和可检验的下一步。逐项附原文标识。未报告的信息用“未见报告”，不要据此推断未做。`,
+  ],
+  [
+    'methods',
+    '方法复现',
+    'full',
+    '按数据流逐模块说明输入输出、预处理、特征与张量维度，解释目标函数各变量与优化过程。用表格列出划分、随机种子、超参数、推理流程与代码可用性。列出复现最关键的缺失信息，不补造数值。',
+  ],
+  [
+    'validation',
+    '实验审查',
+    'full',
+    '从实验设计审查主张是否成立。列出队列、样本单位、数据泄漏风险、划分与预处理隔离、基线可比性、消融、重复实验、不确定性和外部验证。给出“主张｜证据｜可支持的结论｜仍需验证”表格。每行引用原文，未见报告不等于没做。',
+  ],
+  [
+    'survival',
+    '生存预测',
+    'full',
+    '从统计方法角度精读生存预测论文。核对起点、终点、随访、事件数与删失、竞争风险、预测时点和可用模态。解释风险分数与概率的区别；核对 C-index、时间依赖 AUC、Brier 分数及校准的定义与验证队列。逐项注明原文证据和缺失项，不把相关性写成因果，不提供个体诊疗建议。',
+  ],
+  [
     'reviewer',
     '审稿人模式',
     'full',
@@ -104,6 +137,24 @@ export const commands = [
   ['page', '总结本页', 'page', '简要提炼本页的主张、证据和上下文。'],
   ['pageTrans', '翻译本页', 'page', '逐段翻译本页，保留公式和章节结构，略去页眉页脚。'],
   ['image', '解读图表', 'image', '阅读本页图片，说明图表中的变量、趋势和结论，不要猜测看不清的值。'],
+  [
+    'table',
+    '提取表格',
+    'image',
+    '将本页可见表格逐个转为 Markdown 表格，保留标题、单位、列层级、误差范围、脚注和显著性标记。看不清的位置标为“无法辨认”，不要推算。注明表号和页码。',
+  ],
+  [
+    'diagram',
+    '解析架构图',
+    'image',
+    '按图中箭头和图例逐模块解释输入、变换、连接与输出，把图中明示信息和你的推断分开。注明图号，无法辨认的连接不要猜测。',
+  ],
+  [
+    'visionocr',
+    '图片转文字',
+    'image',
+    '仅转录本页可辨文字，双栏按阅读顺序，保留标题、公式、表格和单位。无法辨认处用〔不清〕标记，不要补写缺失内容。',
+  ],
   ['range', '部分总结', 'range', '概述指定页面的关键内容，标注出处。'],
   ['summary', '全文总结', 'full', '按问题、方法、数据、主要结果、局限与启示总结，给出对应页码。'],
   [
@@ -136,12 +187,21 @@ export const commands = [
   ],
   ['tags', '建议标签', 'items', '为每篇文献建议 2 至 5 个精确、简短的研究主题标签。'],
   ['review', '文献综述', 'items', '按主题撰写所选文献的综述，引用材料编号，区分共识、分歧与研究空白。'],
+  [
+    'compare',
+    '证据对比',
+    'full',
+    '逐篇列出研究问题、输入模态、样本规模、评估协议、结果与局限的对比表。每项附该篇对应原文标识。先判断数据、任务定义和指标是否一致，再讨论方法差异。不可直接比较的结果禁止排名。最后总结共识、分歧、可能的混杂和能验证差异的实验。缺失附件单列。',
+  ],
 ].map(([id, name, mode, prompt]) => ({ id, name, mode, prompt }));
 export function withNewCommands(saved) {
   const ids = new Set(saved.map((c) => c.id));
   return [...saved, ...commands.filter((c) => !ids.has(c.id))];
 }
 export const templates = {
+  多模态学习:
+    '## 研究任务\n## 各模态的数据来源与时间点\n## 对齐和融合机制\n## 模态缺失与鲁棒性\n## 单模态基线与消融\n## 证据及未报告项',
+  生存预测: '## 人群与事件\n## 终点和删失\n## 随访与风险建模\n## 区分度与校准\n## 外部验证和适用边界',
   精读笔记: '## 研究问题\n## 数据与方法\n## 关键结果\n## 讨论与局限\n## 值得引用的原文',
   方法复现:
     '## 输入与预处理\n## 数据划分与随机种子\n## 模型模块与张量维度\n## 目标函数与训练超参数\n## 评估流程与缺失信息',
@@ -428,12 +488,17 @@ export function fullAnalysisParts(pages, budget) {
   return parts;
 }
 
-export async function summarizeParts(parts, budget, task, ask, signal) {
+export async function summarizeParts(parts, budget, task, ask, signal, completed = []) {
   const limit = Math.floor(budget / parts.length) - 2;
   const notes = [];
   let shortened = false;
   for (const [i, text] of parts.entries()) {
     if (signal.aborted) throw Error('已停止');
+    if (completed[i]) {
+      notes.push(completed[i].text);
+      shortened ||= completed[i].shortened;
+      continue;
+    }
     const prompt = `请为以下最终任务整理第 ${i + 1}/${parts.length} 段的证据，不要撰写最终答案。保留研究设计、关键数值、限制及对应的完整 [文献号:页码#片段号]，不要编造。不超过 ${Math.min(1800, Math.floor(limit * 0.75))} 字。\n最终任务：${task}`;
     let note;
     try {
@@ -442,8 +507,11 @@ export async function summarizeParts(parts, budget, task, ask, signal) {
       if (signal.aborted) throw error;
       throw Error(`全文分析第 ${i + 1}/${parts.length} 段失败：${error.message}`);
     }
-    if (note.length > limit) shortened = true;
-    notes.push(note.slice(0, limit));
+    if (signal.aborted) throw Error('已停止');
+    const entry = { text: note.slice(0, limit), shortened: note.length > limit };
+    completed[i] = entry;
+    shortened ||= entry.shortened;
+    notes.push(entry.text);
   }
   return { text: notes.join('\n\n'), shortened };
 }

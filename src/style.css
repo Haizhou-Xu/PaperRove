@@ -119,6 +119,193 @@
 }
 .side {
   border-inline-start: 1px solid var(--stroke);
+  --ink: light-dark(#206758, #95dfc8);
+  --soft: light-dark(#eff6f3, #243934);
+  --hot: var(--ink);
+  --accent: light-dark(#277564, #54b199);
+}
+.desk-nav {
+  display: flex;
+  flex: none;
+  gap: 4px;
+  padding: 4px 10px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+.desk-nav button {
+  flex: 1;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--sub);
+  height: 35px;
+  border-radius: 0;
+  border-bottom: 2px solid transparent;
+}
+.desk-nav button[aria-pressed='true'] {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom-color: currentColor;
+}
+.side main.desk {
+  display: block;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  padding: 0 15px 28px;
+  scroll-padding: 14px;
+}
+.desk-title {
+  padding: 16px 0 12px;
+}
+.desk-title .line {
+  gap: 8px;
+  margin-bottom: 7px;
+}
+.desk-title .docTitle {
+  font-size: 14px;
+  color: var(--fg);
+  font-weight: 550;
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.desk-section {
+  border-top: 1px solid var(--stroke);
+  padding: 13px 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  text-align: left;
+}
+.desk-heading {
+  font-size: 13px;
+  min-height: 20px;
+}
+.desk-heading > svg,
+.desk-row > svg {
+  color: var(--sub);
+  flex: none;
+}
+.desk-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.desk-actions button {
+  min-height: 33px;
+  justify-content: space-between;
+  border: 1px solid var(--stroke);
+  padding: 5px 9px;
+  font-size: 12.5px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: left;
+}
+.desk-actions svg {
+  color: var(--sub);
+}
+.desk-actions button:hover:not(:disabled),
+.desk-row:hover,
+.desk-busy,
+.resume-job {
+  background: var(--soft);
+}
+.desk-busy {
+  padding: 6px 9px;
+  margin-bottom: 8px;
+  color: var(--ink);
+}
+.desk-row {
+  display: flex;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  padding: 7px 3px;
+  white-space: normal;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.desk-row > span {
+  flex: 1;
+  min-width: 0;
+}
+.desk-row b {
+  font-weight: 550;
+  color: var(--fg);
+  font-size: 13px;
+}
+.desk-row .docTitle,
+.desk-note .docTitle {
+  margin: 3px 0 2px;
+  text-align: left;
+  line-height: 1.5;
+  user-select: text;
+  overflow-wrap: anywhere;
+}
+.desk-note {
+  padding: 8px 0;
+  border-bottom: 1px solid var(--stroke);
+}
+.desk-note .line {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.desk .desk-primary {
+  background: var(--ink);
+  color: var(--bg);
+  font-weight: 550;
+  padding: 7px 10px;
+  flex: none;
+  font-size: 12px;
+}
+.desk-primary:hover {
+  filter: brightness(0.94);
+}
+.desk .choice {
+  flex: 1;
+  min-width: 0;
+}
+.desk input,
+.desk textarea {
+  min-width: 0;
+  width: 100%;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--stroke);
+  border-radius: 6px;
+  padding: 7px 9px;
+  user-select: text;
+}
+.desk textarea {
+  height: 160px;
+  resize: vertical;
+}
+.lens progress {
+  width: 100%;
+  height: 7px;
+  accent-color: var(--ink);
+  margin: 7px 0;
+  display: block;
+}
+.lens progress::-moz-progress-bar {
+  background: var(--ink);
+}
+.resume-job {
+  padding: 10px 15px;
+  flex: none;
+}
+@container (max-width:320px) {
+  .desk-nav button {
+    gap: 3px;
+    font-size: 11.5px;
+  }
+  .desk-nav {
+    padding-inline: 5px;
+    gap: 1px;
+  }
+  .desk-actions button {
+    padding-inline: 6px;
+  }
 }
 .floating {
   border-radius: 9px;
@@ -1230,6 +1417,33 @@ th {
 .preferences .profile-bar .rename {
   min-width: 0;
   flex: 1;
+}
+.profile-overview {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+.profile-results {
+  max-height: 190px;
+}
+.profile-results button {
+  display: flex;
+  width: 100%;
+  justify-content: flex-start;
+  gap: 10px;
+  padding: 8px 9px;
+  text-align: left;
+}
+.profile-results button > span {
+  flex: 1;
+  min-width: 0;
+}
+.profile-results button[aria-pressed='true'] {
+  color: var(--ink);
+  background: var(--soft);
 }
 .preferences .connection-block,
 .preferences .extra-fields:not([hidden]) {
