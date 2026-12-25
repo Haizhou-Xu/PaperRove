@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Paper Lens",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "文献阅读、选文翻译、AI 标注与笔记 | Research assistant for Zotero",
   "author": "Haizhou-Xu",
   "homepage_url": "https://github.com/Haizhou-Xu/paper-lens",

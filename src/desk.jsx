@@ -7,8 +7,6 @@ import {
   Search,
   Plus,
   Trash2,
-  Copy,
-  ScanText,
   ArrowUpRight,
   FileText,
   RefreshCw,
@@ -23,17 +21,13 @@ import {
 } from 'lucide-preact';
 import { books, bookId, searchBooks, updateBooks } from './library.js';
 import {
-  capturePage,
   indexBooks,
-  copy,
   saveNote,
   appendReading,
   readingNotes,
   openSavedNote,
   locateCitation,
 } from './zotero.js';
-import { localOCR, languages } from './ocr.js';
-import { Select } from './select.jsx';
 import { citationParts, givenSource, citationLabel } from './citations.js';
 import { Icon } from './settings.jsx';
 
@@ -99,8 +93,6 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
   const [entries, E] = useState([]),
     [query, Q] = useState(''),
     [hits, H] = useState(null),
-    [lang, L] = useState('eng'),
-    [scan, S] = useState(null),
     [currentNotes, N] = useState([]),
     [working, W] = useState('');
   const task = useRef(),
@@ -165,12 +157,6 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
     H(null);
     Q('');
   };
-  const ocr = () =>
-    job('正在本地识别', async (signal) => {
-      const { image, n } = capturePage(ctx, true);
-      const text = await localOCR(win, image, lang, signal);
-      if (!signal.aborted && text) S({ text, n });
-    });
   const sources = tab === 'read' ? evidence(list) : [];
   const replies = list.filter((m) => m.role === 'assistant').reverse();
   return (
@@ -221,53 +207,6 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
                 </div>
               </Section>
             ),
-          )}
-          {ctx.reader && (
-            <Section title="本地 OCR" extra={<ScanText size={15} />}>
-              <div class="line">
-                <Select label="识别语言" value={lang} options={languages} onChange={L} />
-                <button class="desk-primary" disabled={!ctx.reader || !!working} onClick={ocr}>
-                  <ScanText size={15} />
-                  识别本页
-                </button>
-              </div>
-              {scan && (
-                <>
-                  <div class="line">
-                    <small>第 {scan.n} 页 · Tesseract</small>
-                    <span class="spacer" />
-                    <Icon
-                      title="复制识别结果"
-                      icon={Copy}
-                      action={() => act(() => copy(scan.text), '已复制')}
-                    />
-                    <Icon
-                      icon={FilePlus2}
-                      title="保存识别结果"
-                      action={() =>
-                        act(
-                          () =>
-                            saveNote(win, {
-                              commandName: '本地 OCR',
-                              text: scan.text,
-                              source: `第 ${scan.n} 页`,
-                              model: 'Tesseract',
-                              refs: ctx.refs,
-                            }),
-                          '已保存',
-                        )
-                      }
-                    />
-                  </div>
-                  <textarea
-                    class="ocr-text"
-                    aria-label="校对识别结果"
-                    value={scan.text}
-                    onInput={(e) => S({ ...scan, text: e.currentTarget.value })}
-                  />
-                </>
-              )}
-            </Section>
           )}
           <Section title={`引用核对 · ${sources.length}`} extra={<Quote size={15} />}>
             {!sources.length && <small>当前对话暂无引用</small>}

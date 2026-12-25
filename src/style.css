@@ -261,12 +261,7 @@
 .desk-primary:hover {
   filter: brightness(0.94);
 }
-.desk .choice {
-  flex: 1;
-  min-width: 0;
-}
-.desk input,
-.desk textarea {
+.desk input {
   min-width: 0;
   width: 100%;
   background: var(--bg);
@@ -275,10 +270,6 @@
   border-radius: 6px;
   padding: 7px 9px;
   user-select: text;
-}
-.desk textarea {
-  height: 160px;
-  resize: vertical;
 }
 .lens progress {
   width: 100%;

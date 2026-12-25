@@ -322,8 +322,7 @@ export function Panel({ ctl, ctx, side, event }) {
       else return notify('请在 PDF 选文菜单中选择命令。');
     }
     if (source === 'image' && agent === 'web') return notify('网页中转不支持图片。');
-    if (source === 'image' && isCLI(p))
-      return notify('本地 CLI 仅支持文字。请选择多模态 API，或在精读页使用本地 OCR。');
+    if (source === 'image' && isCLI(p)) return notify('本地 CLI 仅支持文字。请切换到支持图片的 API。');
     const range = source === 'range' ? win.prompt('输入 PDF 页码（从 1 开始）', '1-3') : null;
     if (source === 'range' && !range) return;
     if (

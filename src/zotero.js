@@ -176,20 +176,20 @@ function appOf(reader) {
 export function pageNow(reader) {
   return appOf(reader)?.pdfViewer?.currentPageNumber || 1;
 }
-export function capturePage(ctx, ocr = false) {
+function capturePage(ctx) {
   const n = pageNow(ctx.reader);
   const view = appOf(ctx.reader)?.pdfViewer?.getPageView(n - 1);
   const canvas = view?.canvas || view?.div?.querySelector('canvas');
   if (!canvas?.width || !canvas?.height) throw Error('请打开 PDF，等待当前页加载完成。');
   const tmp = ctx.win.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
-  const scale = Math.min(ocr ? 2 : 1, (ocr ? 3000 : 1800) / Math.max(canvas.width, canvas.height));
+  const scale = Math.min(1, 1800 / Math.max(canvas.width, canvas.height));
   tmp.width = canvas.width * scale;
   tmp.height = canvas.height * scale;
   const context = tmp.getContext('2d');
   context.fillStyle = '#fff';
   context.fillRect(0, 0, tmp.width, tmp.height);
   context.drawImage(canvas, 0, 0, tmp.width, tmp.height);
-  return { n, image: tmp.toDataURL(ocr ? 'image/png' : 'image/jpeg', 0.9) };
+  return { n, image: tmp.toDataURL('image/jpeg', 0.9) };
 }
 async function pdfFor(item) {
   if (item.isPDFAttachment()) return item;
@@ -462,8 +462,8 @@ export async function collect(
       mode === 'annotations'
         ? '未找到文字标注或评论。'
         : gaps.length
-          ? `未取到文字：${gaps.join('；')}。请检查页码或 OCR 文本层。`
-          : '没读到文字，请检查页码、附件下载状态或 OCR 文本层。',
+          ? `未取到文字：${gaps.join('；')}。请检查页码或 PDF 文字层。`
+          : '没读到文字，请检查页码、附件下载状态或 PDF 文字层。',
     );
   const anchorText = ['full', 'first', 'page', 'range', 'selection', 'search'].includes(mode);
   if (anchorText) pages = indexedPages(pages);

@@ -911,7 +911,8 @@ export function Settings({ win, back, saved, startCommand }) {
               set={(size) => update({ size })}
             />
             <Field
-              name="宽度 (px)"
+              name="独立栏宽"
+              title="仅用于独立窗口；主窗口沿用 Zotero 侧栏宽度"
               type="number"
               min="305"
               max="760"

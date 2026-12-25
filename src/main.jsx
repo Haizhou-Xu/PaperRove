@@ -2,6 +2,7 @@ import { render } from 'preact';
 import { stopLocal } from './cli.js';
 import css from './style.css';
 import { Panel } from './panel.jsx';
+import { installSidebar } from './sidebar.js';
 import { clearJobs } from './checkpoints.js';
 import { flushBooks } from './library.js';
 import { Settings } from './settings.jsx';
@@ -81,10 +82,16 @@ export function attach(win) {
       target.addEventListener(name, fn, capture);
       clean.push(() => target.removeEventListener(name, fn, capture));
     };
-  let ctx, event, offset, interval, split;
+  let ctx, event, offset, interval, split, sidebar;
   let sideWidth = config().width;
   function place() {
     if (!ctl.shown) return;
+    sidebar.highlight(ctl.side);
+    if (ctl.side && main && sidebar.open()) {
+      split?.remove();
+      split = null;
+      return;
+    }
     if (ctl.side) {
       const width = Math.min(sideWidth, Math.max(285, Math.floor(win.innerWidth * 0.48)));
       host.style.cssText = `display:block;position:${main ? 'relative' : 'fixed'};flex:0 0 ${width}px;width:${width}px;min-width:0;min-height:0;${main ? 'align-self:stretch;' : 'right:0;top:0;bottom:0;z-index:10000;'}`;
@@ -108,6 +115,7 @@ export function attach(win) {
         });
       }
     } else {
+      sidebar.release();
       split?.remove();
       split = null;
       if (note) note.style.marginInlineEnd = '';
@@ -172,26 +180,31 @@ export function attach(win) {
       if (!ctl.shown || win.closed) return;
       try {
         const next = current(win);
-        if (next.key !== ctx.key) {
+        if (next.key !== ctx.key || next.reader !== ctx.reader) {
           ctl.stop?.();
           ctx = next;
           event = {};
           draw();
+        } else if (ctl.side && sidebar.collapsed()) {
+          ctl.hide(false);
         }
       } catch (e) {
         Zotero.logError(e);
       }
     },
-    hide() {
+    hide(restore = true) {
       ctl.shown = false;
       ctl.stop?.();
       host.style.display = 'none';
+      sidebar.highlight(false);
+      sidebar.release(restore !== false);
       clearInterval(interval);
       interval = null;
       if (note) note.style.marginInlineEnd = '';
     },
     destroy() {
       ctl.hide();
+      sidebar.destroy();
       render(null, root);
       for (const off of clean) off();
       added.forEach((x) => x?.remove());
@@ -202,32 +215,10 @@ export function attach(win) {
     if (ctl.shown && ctl.side === side) ctl.hide();
     else ctl.show(side);
   };
-  const toolbar = doc.getElementById('zotero-tabs-toolbar');
-  if (toolbar || note) {
-    const b = el(doc, 'button');
-    b.id = 'paper-lens-toggle';
-    b.title = 'Paper Lens · 单击侧栏，右键浮窗';
-    b.setAttribute('aria-label', 'Paper Lens');
-    b.style.cssText =
-      'display:flex;align-items:center;justify-content:center;min-width:25px;width:25px;height:25px;background:transparent;border:0;cursor:pointer;padding:3px;margin:0 2px;border-radius:5px;-moz-window-dragging:no-drag;' +
-      (!toolbar ? 'position:fixed;top:4px;right:6px;z-index:9999;' : '');
-    const im = el(doc, 'img');
-    im.src = base + 'icon.svg';
-    im.width = 18;
-    im.height = 18;
-    im.alt = 'AI';
-    b.append(im);
-    b.addEventListener('click', () => toggle(true));
-    b.addEventListener('contextmenu', (e) => {
-      e.preventDefault();
-      toggle(false);
-    });
-    b.addEventListener('mouseenter', () => (b.style.background = '#8882'));
-    b.addEventListener('mouseleave', () => (b.style.background = 'transparent'));
-    if (toolbar) toolbar.insertBefore(b, toolbar.querySelector('#zotero-tb-sync') || null);
-    else doc.documentElement.append(b);
-    added.push(b);
-  }
+  sidebar = installSidebar(win, host, base, toggle, () => ctl.hide(false));
+  Zotero.uiReadyPromise.then(() => {
+    if (windows.get(win) === ctl) sidebar.bind();
+  });
   added.push(
     menu(doc, doc.getElementById('menu_ToolsPopup'), 'Paper Lens', [
       ['打开侧边栏', () => ctl.show(true)],
