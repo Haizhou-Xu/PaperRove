@@ -29,10 +29,12 @@ import {
   isCLI,
   resolveCLI,
   listLocalModels,
+  readCodexInfo,
   checkCodexLogin,
   hasLocalCatalog,
 } from './cli.js';
 import { effortNames, effortsFor } from './codex.js';
+import { withCodexInfo } from './codex-config.js';
 import { providers, routes, bases, checkProvider, wire } from './providers.js';
 import {
   uid,
@@ -114,6 +116,7 @@ export function Settings({ win, back, saved, startCommand }) {
     [fetched, setFetched] = useState(0),
     [running, R] = useState(false),
     [login, setLogin] = useState(''),
+    [route, setRoute] = useState(null),
     [advanced, setAdvanced] = useState(false),
     [editing, setEditing] = useState(false),
     [failed, setFailed] = useState(false);
@@ -129,6 +132,37 @@ export function Settings({ win, back, saved, startCommand }) {
   const modelOptions = catalog ? localModelOptions(p) : (p.models || []).map((id) => [id, id]);
   const selectedName = p.name === providers[p.provider] && c.profiles.length === 1 ? '默认配置' : p.name;
   const hasModels = !!p.models?.length;
+  const apiMode = route?.custom || !!route?.envKey;
+  const applyInfo = (info) => {
+    setRoute(info.route);
+    C((prev) => ({
+      ...prev,
+      profiles: prev.profiles.map((q) => (q.id === p.id ? withCodexInfo(q, info) : q)),
+    }));
+  };
+  useEffect(() => {
+    if (!codex || tab !== 'api') return;
+    let stale = false;
+    const sync = async () => {
+      if (ctrl.current) return;
+      try {
+        const info = await readCodexInfo();
+        if (!stale && !ctrl.current) applyInfo(info);
+      } catch (e) {
+        if (!stale && !ctrl.current) {
+          setRoute(null);
+          setFailed(true);
+          M(e.message);
+        }
+      }
+    };
+    sync();
+    win.addEventListener('focus', sync);
+    return () => {
+      stale = true;
+      win.removeEventListener('focus', sync);
+    };
+  }, [p.id, codex, tab, p.executable]);
   const chooseModel = (model) => {
     editP({ model, effort: 'auto' });
     setFailed(false);
@@ -138,6 +172,7 @@ export function Settings({ win, back, saved, startCommand }) {
     setEditing(false);
     setAdvanced(false);
     setLogin('');
+    setRoute(null);
     setFailed(false);
   }
   useEffect(() => () => ctrl.current?.abort(), []);
@@ -192,6 +227,7 @@ export function Settings({ win, back, saved, startCommand }) {
       models: [],
       modelLabels: {},
       modelEfforts: {},
+      localCatalog: false,
       defaultModel: '',
       effort: 'auto',
       embedding: '',
@@ -217,30 +253,40 @@ export function Settings({ win, back, saved, startCommand }) {
   function keyFor(q) {
     return draft.current[q.id] ?? (existing(q) ? secret(existing(q)) : '');
   }
-  async function test(list = false, loginOnly = false) {
+  async function test(list = false, inspect = false) {
     if (ctrl.current) return;
     const localList = list && catalog;
-    R(loginOnly ? 'login' : list ? 'models' : 'test');
+    R(inspect ? 'inspect' : list ? 'models' : 'test');
     setFailed(false);
-    M(loginOnly ? '检查登录状态…' : list ? '正在获取模型…' : '正在测试连接…');
+    M(inspect ? '正在读取本机配置…' : list ? '正在获取模型…' : '正在测试连接…');
     const ctl = new win.AbortController();
     ctrl.current = ctl;
-    const timer = setTimeout(() => ctl.abort(), isCLI(p) && !list ? 120000 : 30000);
+    const timer = setTimeout(() => ctl.abort(), isCLI(p) && !list && !inspect ? 120000 : 30000);
     try {
       const start = Date.now();
-      if (codex) {
-        const state = await checkCodexLogin(p, ctl.signal);
+      const info = codex ? await readCodexInfo() : null;
+      if (info) {
         if (ctrl.current !== ctl) return;
-        if (ctl.signal.aborted) throw Error('登录检查超时。');
-        setLogin(state);
-        if (loginOnly || (!list && state === 'signed-out')) {
-          M(state === 'signed-out' ? '' : '登录状态已更新');
+        applyInfo(info);
+        if (inspect) {
+          const { route } = info;
+          if (route.missingEnv) throw Error(`Zotero 未检测到 ${route.envKey}，请检查密钥环境变量。`);
+          if (route.custom || route.envKey) {
+            await resolveCLI(p);
+            if (ctrl.current !== ctl) return;
+            M('已识别 API 配置，尚未测试连接');
+          } else {
+            const state = await checkCodexLogin(p, ctl.signal);
+            if (ctrl.current !== ctl) return;
+            setLogin(state);
+            M(state === 'signed-out' ? '' : '已检查 CLI 凭据，尚未测试连接');
+          }
           return;
         }
       }
       const probe = local && !list ? 'LENS-' + uid().slice(0, 7) : 'OK';
       const result = localList
-        ? await listLocalModels(p, ctl.signal)
+        ? await listLocalModels(p, ctl.signal, info)
         : await request(
             p,
             keyFor(p),
@@ -267,7 +313,10 @@ export function Settings({ win, back, saved, startCommand }) {
       } else if (local && !result.includes(probe)) {
         setFailed(true);
         M('未收到测试短码，无法确认问题已送达。');
-      } else M(`连接正常 · ${Date.now() - start} ms`);
+      } else {
+        if (codex) setLogin('');
+        M(`连接正常 · ${Date.now() - start} ms`);
+      }
     } catch (e) {
       if (ctrl.current === ctl) {
         setFailed(true);
@@ -334,7 +383,7 @@ export function Settings({ win, back, saved, startCommand }) {
         <span class="brand" />
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>v1.1.3</small>
+        <small>v1.1.4</small>
       </header>
       <div class="tabs">
         {sections.map(([id, label, I]) => (
@@ -402,6 +451,11 @@ export function Settings({ win, back, saved, startCommand }) {
             <div class="connection-block">
               <div class="area-title">
                 <span>接入方式</span>
+                {codex ? (
+                  <small>跟随本机配置</small>
+                ) : (
+                  !local && <small>{p.provider === 'cc' ? '本机代理' : '独立 API'}</small>
+                )}
               </div>
               <div class="provider-line">
                 {local ? <Terminal size={17} /> : <Cloud size={17} />}
@@ -429,22 +483,35 @@ export function Settings({ win, back, saved, startCommand }) {
               {local ? (
                 <>
                   <div class="connection-state">
-                    <span class={'client-state ' + (codex ? login : '')}>
+                    <span class={'client-state ' + (apiMode ? 'api-config' : codex ? login : '')}>
                       <i />
-                      {codex
-                        ? login === 'signed-in'
-                          ? 'CLI 已登录'
-                          : login === 'signed-out'
-                            ? 'CLI 未登录'
-                            : '登录状态未检查'
-                        : p.executable
-                          ? '已指定本地程序'
-                          : '自动查找本地程序'}
+                      {codex ? (
+                        apiMode ? (
+                          <>
+                            <b>API</b>
+                            <span class="truncate" title={route.host || route.provider}>
+                              {route.host || route.provider}
+                            </span>
+                          </>
+                        ) : login === 'signed-in' ? (
+                          '已检测到 CLI 凭据'
+                        ) : login === 'signed-out' ? (
+                          '未检测到 CLI 凭据'
+                        ) : route ? (
+                          'Codex 默认服务'
+                        ) : (
+                          '读取本机配置'
+                        )
+                      ) : p.executable ? (
+                        '已指定本地程序'
+                      ) : (
+                        '自动查找本地程序'
+                      )}
                     </span>
                     {codex ? (
                       <button class="link" disabled={!!running} onClick={() => test(false, true)}>
                         <RefreshCw size={13} />
-                        检查登录
+                        检查配置
                       </button>
                     ) : (
                       <button class="link" onClick={() => setAdvanced(true)}>
@@ -452,11 +519,17 @@ export function Settings({ win, back, saved, startCommand }) {
                       </button>
                     )}
                   </div>
-                  {codex && login === 'signed-out' && (
+                  {codex && route?.missingEnv && (
+                    <div class="login-hint">
+                      <AlertCircle size={16} />
+                      未检测到密钥变量 {route.envKey}
+                    </div>
+                  )}
+                  {codex && !apiMode && login === 'signed-out' && (
                     <div class="login-hint">
                       <AlertCircle size={16} />
                       <div>
-                        <b>请先在终端登录</b>
+                        <b>使用官方账号时可在终端登录</b>
                         <div class="line">
                           <code>codex login</code>
                           <Icon
@@ -569,7 +642,10 @@ export function Settings({ win, back, saved, startCommand }) {
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
               )}
               {codex && hasModels && (
-                <small class="catalog-count">{p.models.length} 个文本模型 · 可用权限以账号为准</small>
+                <small class="catalog-count">
+                  {p.models.length} 个候选模型 ·{' '}
+                  {p.model === 'auto' ? '跟随 Codex 默认模型' : '已固定模型'}
+                </small>
               )}
             </div>
             {(local || hasModels) && (
@@ -629,11 +705,13 @@ export function Settings({ win, back, saved, startCommand }) {
               </div>
             )}
             <small class="privacy-line">
-              {local
-                ? `仅文本 · 使用 ${localNames[p.provider]} 当前账号`
-                : p.provider === 'cc'
-                  ? '请求通过 CC Switch 路由至所选服务商。'
-                  : '所选材料将发送至配置的接口。'}
+              {codex
+                ? '仅文本 · 凭据由本机 Codex 管理。'
+                : local
+                  ? `仅文本 · 使用 ${localNames[p.provider]} 当前账号`
+                  : p.provider === 'cc'
+                    ? '请求通过 CC Switch 路由至所选服务商。'
+                    : '所选材料将发送至配置的接口。'}
               <br />
               测试仅发送短消息，可能消耗额度。
             </small>

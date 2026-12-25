@@ -28,22 +28,25 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 | OpenAI Responses | 选 Responses，填模型和 API Key | 请求使用 `store: false` |
 | Anthropic Messages | 选 Messages，填模型 ID 和 API Key | 不将订阅令牌用作 API Key |
 | Google Gemini | 填 Gemini API Key 和模型名 | 使用 `v1beta` generateContent 或流式接口 |
-| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。Codex 和 Antigravity 可点「获取模型」，Claude Code 可用 `auto` 或手填模型 ID。程序路径在「高级设置」 | 仅文字。Antigravity 支持流式显示，另两种生成完后显示 |
+| 本地 · Codex CLI | 跟随本机 Codex 配置，包括第三方 API 和官方账号。选择「自动」或固定模型 | 仅文字，无需在插件重复填写密钥 |
+| 本地 Claude Code、Antigravity | 先在对应 CLI 中登录。Antigravity 可点「获取模型」，Claude Code 可用 `auto` 或手填模型 ID。程序路径在「高级设置」 | 仅文字。Antigravity 支持流式显示 |
 | CC Switch | 在 CC Switch 启动路由或聚合，填本机根地址，例如 `http://127.0.0.1:15721`，选路由和模型 | 可以选 Codex Responses、Claude Messages、Chat、Gemini、Antigravity。版本及可转发账号由 CC Switch 和供应商决定 |
 
 API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。Paper Lens 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
 
-### Codex CLI 模型选择（1.1.3 起）
+### Codex CLI 模型选择（1.1.4）
 
-1. 在「模型」页选择「本地 · Codex CLI」，点「检查登录」。如果显示未登录，在终端运行 `codex login`，按照提示完成授权后返回插件检查。`codex login status` 可在终端核对状态。插件不会自动登录或复制令牌。
-2. 点击「获取模型」。插件通过当前 CLI 的本地 `app-server` 标准输入输出通道调用 `model/list`，仅查询登录状态及模型目录，不新建对话、不发送论文。未登录时也可能列出候选模型，列表不等于真实账号权限。
-3. 选择文本模型和可选推理强度，点「保存配置」。切换模型会将推理强度恢复为跟随模型。目录不可用时，展开「高级设置」重新检测程序或填写模型 ID。使用 CC Switch 的用户应选择「CC Switch · 本地代理」而非依赖自定义 CLI 配置。
+1. **跟随本机配置**：选择「本地 · Codex CLI」。插件读取 `$CODEX_HOME/config.toml`（默认 `~/.codex/config.toml`）中的服务商、地址和默认模型，优先显示 `model_catalog_json` 指定的本机文本模型。看到「API」时核对旁边的主机名，不需要另外登录 ChatGPT。只在使用官方账号且缺少凭据时，才需要在终端运行 `codex login`。
+2. **选择模型**：「自动」让 CLI 在每次请求时决定默认模型。手选模型或在「高级设置」填写模型 ID 则会固定该模型。切换模型会重置推理强度。点击「刷新模型」重读目录；没有本机目录时会询问是否运行 CLI 的 `app-server` 查询模型，可能联网，不发送论文。候选列表不代表服务商已授权所有模型。
+3. **验证与保存**：「检查配置」核对本机配置和程序，使用默认服务时也可检查 CLI 凭据，不发测试问题。「测试连接」发送一次随机短码，可能消耗额度。确认显示「连接正常」后点「保存配置」。如果密钥依赖 `env_key`，Zotero 进程需要能看到对应的密钥变量。请勿把密钥发给他人。
+4. **切换服务商**：CC Switch 修改同一份 Codex 配置后，下一次 CLI 调用会加载新配置。切回 Zotero 或点「检查配置」查看主机，跨服务商或主机首次调用时重新核对授权。如需跟随新模型，请选「自动」。若 CC Switch 只更改了代理内部的上游账号，插件只能识别代理地址，不能识别背后的账号。
+5. **独立 API**：不想运行 CLI 时，点「+」另建配置，选供应商支持的接口（例如「OpenAI Responses」），按其文档填写地址、API Key 和模型。需要独立连接 CC Switch 代理时选择「CC Switch · 本地代理」。这两种方式都不继承 Codex 配置。
 
 **Antigravity 模型选择**：在「模型」中选择「本地 · Antigravity CLI」，点「获取模型」，核对程序路径后，按名称或 ID 搜索并选择，最后保存。插件只调用 `agy models` 获取当前列表，不会提交论文或测试提问。保存后可从侧栏或浮窗切换模型。「自动（CLI 默认）」不传 `--model`，指定模型则传实际 ID。切换账号后请点「刷新模型」并重新选择。若列表为空或获取失败，在终端运行 `agy models` 检查登录，也可在「高级设置」手填模型 ID。查询列表和批准模型问答分开处理。
 
-**本地 CLI 不等于离线模型。** 请先在终端确认目标账号可用。插件不读取账号文件、Cookie 或 OAuth 令牌。请勿在 API Key 字段填写这些内容。首次执行前核对完整路径，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
+**本地 CLI 不等于离线模型。** 插件不读取 `auth.json`、浏览器 Cookie 或 CC Switch 的账号数据库。Codex 配置文件可能含密钥，插件在内存中解析配置，不把其中的密钥写入 Zotero 设置、日志或命令行参数。认证交给 CLI；若配置指定了支持的密钥环境变量，插件会将其传给获准的 Codex 进程。首次执行前核对完整路径和服务商，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
 
-插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行并忽略用户自定义配置，Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。macOS 优先，Windows 仅接受原生 `.exe`，未实测。实际可用性取决于客户端版本、授权范围和供应商条款。
+插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行，加载本机服务商配置，同时禁用命令执行工具、钩子、插件、通知和配置中列出的 MCP 服务。Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。macOS 优先，Windows 仅接受原生 `.exe`，未实测。实际可用性取决于客户端版本、授权范围和供应商条款。
 
 ### Antigravity 没收到问题时
 

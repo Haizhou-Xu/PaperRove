@@ -53,6 +53,8 @@ import {
   summarizeParts,
 } from './core.js';
 import { Settings, Icon } from './settings.jsx';
+import { readCodexInfo } from './cli.js';
+import { withCodexInfo } from './codex-config.js';
 import { Select } from './select.jsx';
 import { Message, History, exportThread, markdown, SourcePreview } from './messages.jsx';
 import { citedRefs } from './citations.js';
@@ -113,6 +115,22 @@ export function Panel({ ctl, ctx, side, event }) {
     info = useRef();
   const profile = active(cfg),
     list = row.messages;
+  const [codexInfo, setCodexInfo] = useState(null);
+  const hasCodex = cfg.profiles.some((p) => p.provider === 'codex');
+  useEffect(() => {
+    if (!hasCodex || view !== 'chat') return;
+    let stale = false;
+    const refresh = async () => {
+      const info = await readCodexInfo().catch(() => null);
+      if (!stale) setCodexInfo(info);
+    };
+    refresh();
+    win.addEventListener('focus', refresh);
+    return () => {
+      stale = true;
+      win.removeEventListener('focus', refresh);
+    };
+  }, [view, hasCodex]);
   function notify(s) {
     clearTimeout(info.current);
     N(s);
@@ -551,7 +569,7 @@ export function Panel({ ctl, ctx, side, event }) {
     </div>
   );
   function modelPicker() {
-    const options = modelEntries(cfg.profiles);
+    const options = modelEntries(cfg.profiles.map((q) => withCodexInfo(q, codexInfo)));
     if (!options.length && agent !== 'web')
       return (
         <button class="model" disabled={locked} title="配置模型" onClick={() => settings()}>
@@ -573,7 +591,9 @@ export function Panel({ ctl, ctx, side, event }) {
         }}
         onChange={(key) =>
           act(() => {
-            const next = switchModel(config(), key);
+            const current = config();
+            current.profiles = current.profiles.map((q) => withCodexInfo(q, codexInfo));
+            const next = switchModel(current, key);
             saveConfig(next);
             C(next);
             if (agent === 'web') G('ask');

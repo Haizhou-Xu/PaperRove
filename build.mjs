@@ -30,7 +30,7 @@ function install(){} function uninstall(){}`,
 const files = { 'bootstrap.js': bundle.outputFiles[0].contents };
 for (const f of ['icon.svg', 'manifest.json', 'prefs.xhtml']) files[f] = fs.readFileSync('static/' + f);
 files['NOTICE.txt'] = strToU8(
-  ['preact/LICENSE', 'lucide-preact/LICENSE', 'marked/LICENSE.md', 'katex/LICENSE']
+  ['preact/LICENSE', 'lucide-preact/LICENSE', 'marked/LICENSE.md', 'katex/LICENSE', 'smol-toml/LICENSE']
     .map((f) => f + '\n' + fs.readFileSync('node_modules/' + f, 'utf8'))
     .join('\n\n'),
 );

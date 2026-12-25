@@ -59,13 +59,23 @@ export function effortsFor(p) {
   return Array.isArray(list) ? list.filter((e) => Object.hasOwn(effortNames, e) && e !== 'auto') : [];
 }
 
-export function codexError(text) {
+export function codexError(text, custom = false) {
+  if (
+    /missing environment variable|environment variable .*not (?:set|found)|missing api key/i.test(text)
+  )
+    return 'Codex 未取得 API 密钥，请检查服务商配置和 Zotero 可用的环境变量。';
+  if (
+    /error loading config|failed to load config|invalid configuration|error parsing config/i.test(text)
+  )
+    return 'Codex 配置未能加载，请检查 config.toml 和当前服务商。';
   if (
     /not logged in|unauthenticated|unauthorized|login required|requires authentication|please (?:sign|log) in|401\b|invalid[_ ]api[_ ]key|authentication (?:failed|required)|no auth|refresh token/i.test(
       text,
     )
   )
-    return 'Codex CLI 未登录或登录已过期。请在终端运行 codex login。';
+    return custom
+      ? '当前 API 认证失败，请检查 Codex 服务商的密钥或本机代理。'
+      : 'Codex 认证失败，请检查 API 密钥；使用官方账号时可运行 codex login。';
   if (/quota|rate.limit|usage limit|429\b|credits/i.test(text))
     return 'Codex 额度不足或请求受限，请检查当前账号的用量。';
   if (
@@ -73,7 +83,7 @@ export function codexError(text) {
       text,
     )
   )
-    return '当前账号无法使用此模型，请刷新列表或选择“自动”。';
+    return '当前服务无法使用此模型，请刷新列表或选择“自动”。';
   if (/unknown (?:flag|option|feature)|unexpected argument|unrecognized subcommand/i.test(text))
     return '当前 Codex CLI 不支持所需参数，请更新 CLI。';
   if (/context length|context window|too many tokens/i.test(text))
@@ -90,7 +100,7 @@ export function loginState(code, output) {
   throw Error(codexError(output) || '无法确认登录状态，请在终端运行 codex login status。');
 }
 
-export async function queryCodexModels(chunks, write) {
+export async function queryCodexModels(chunks, write, custom = false) {
   const send = (obj) => write(JSON.stringify(obj) + '\n');
   let value = '',
     expected = 1;
@@ -99,7 +109,7 @@ export async function queryCodexModels(chunks, write) {
   await send({
     method: 'initialize',
     id: expected,
-    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version: '1.1.3' } },
+    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version: '1.1.4' } },
   });
   for await (const part of chunks) {
     const lines = (value + part).split('\n');
@@ -115,7 +125,9 @@ export async function queryCodexModels(chunks, write) {
       }
       if (message?.method || message?.id !== expected) continue;
       if (message.error)
-        throw Error(codexError(message.error?.message) || 'Codex 未能返回模型列表，请检查登录和版本。');
+        throw Error(
+          codexError(message.error?.message, custom) || 'Codex 未能返回模型列表，请检查配置和版本。',
+        );
       const params = { limit: 100, includeHidden: false };
       if (expected === 1) await send({ method: 'initialized', params: {} });
       else {

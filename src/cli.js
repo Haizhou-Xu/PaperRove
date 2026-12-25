@@ -1,4 +1,5 @@
 import { codexError, effortsFor, loginState, queryCodexModels } from './codex.js';
+import { codexGuards, codexRoute, configuredCatalog } from './codex-config.js';
 export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
 export const hasLocalCatalog = (p) => ['agy', 'codex'].includes(p.provider);
 export const isCLI = (p) => Object.hasOwn(cliTools, p.provider || '');
@@ -34,7 +35,7 @@ export function stopLocal() {
   for (const p of processes) p.kill().catch(() => {});
 }
 
-export function cliArgs(p) {
+export function cliArgs(p, route = { servers: [] }) {
   const id = p.model?.trim();
   if (
     id &&
@@ -49,7 +50,7 @@ export function cliArgs(p) {
         'exec',
         '--skip-git-repo-check',
         '--ephemeral',
-        '--ignore-user-config',
+        ...codexGuards(route),
         '--sandbox',
         'read-only',
         '--disable',
@@ -59,14 +60,23 @@ export function cliArgs(p) {
         '--disable',
         'multi_agent',
         '--disable',
-        'apps',
+        'memories',
         '--disable',
-        'hooks',
+        'view_image',
+        '--disable',
+        'goals',
+        '-c',
+        'approval_policy="never"',
+        '-c',
+        'project_doc_max_bytes=0',
         '-c',
         'web_search="disabled"',
         '--color',
         'never',
-        ...(effortsFor(p).includes(p.effort) ? ['-c', `model_reasoning_effort="${p.effort}"`] : []),
+        ...(effortsFor(p).includes(p.effort) &&
+        (model.length || !route.model || route.model === p.defaultModel)
+          ? ['-c', `model_reasoning_effort="${p.effort}"`]
+          : []),
         ...model,
         '-',
       ];
@@ -117,6 +127,39 @@ function runtime() {
   return ChromeUtils.importESModule('resource://gre/modules/Subprocess.sys.mjs').Subprocess;
 }
 const home = () => Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
+async function currentRoute() {
+  const root = Services.env.get('CODEX_HOME') || PathUtils.join(home(), '.codex');
+  let text = '';
+  try {
+    const file = PathUtils.join(root, 'config.toml');
+    if (await IOUtils.exists(file)) {
+      if ((await IOUtils.stat(file)).size > 2000000) throw Error();
+      text = await IOUtils.readUTF8(file);
+    }
+  } catch {
+    throw Error('无法读取 Codex 配置，请检查 CODEX_HOME 和 config.toml 的访问权限。');
+  }
+  return codexRoute(text, (name) => !!Services.env.get(name));
+}
+
+export async function readCodexInfo() {
+  const route = await currentRoute();
+  let data;
+  if (route.catalogPath) {
+    try {
+      const file = route.catalogPath;
+      if (
+        PathUtils.isAbsolute(file) &&
+        /\.json$/i.test(file) &&
+        (await IOUtils.stat(file)).size < 8000000
+      )
+        data = await IOUtils.readJSON(file);
+    } catch {} // An unavailable optional catalog must not hide the configured model.
+  }
+  const catalog = configuredCatalog(route, data);
+  return { route, catalog, fromFile: !!catalog && !!data?.models?.length };
+}
+
 async function searchPath() {
   const root = home(),
     separator = Zotero.isWin ? ';' : ':';
@@ -245,33 +288,55 @@ export async function checkCodexLogin(profile, signal) {
   if (profile.provider !== 'codex') throw Error('请选择 Codex CLI。');
   return runCLI(profile, signal, ['login', 'status'], null);
 }
-export async function listLocalModels(profile, signal) {
+export async function listLocalModels(profile, signal, info) {
   if (profile.provider === 'agy') return listAgyModels(profile, signal);
   if (profile.provider !== 'codex') throw Error('此客户端不支持查询模型。');
+  const { route, catalog, fromFile } = info || (await readCodexInfo());
+  if (fromFile) return { ...catalog, localCatalog: true };
+  const result = await runCLI(
+    profile,
+    signal,
+    ['app-server', '--listen', 'stdio://', ...codexGuards(route)],
+    null,
+    undefined,
+    route,
+  );
+  if (catalog?.defaultModel) {
+    result.defaultModel = catalog.defaultModel;
+    if (!result.models.includes(route.model)) result.models.unshift(route.model);
+  } else if (route.custom) result.defaultModel = '';
+  return { ...result, localCatalog: false };
+}
+export async function localRequest(profile, messages, signal, update) {
+  const route = profile.provider === 'codex' ? await currentRoute() : undefined;
   return runCLI(
     profile,
     signal,
-    ['app-server', '--listen', 'stdio://', '--disable', 'hooks', '--disable', 'apps'],
-    null,
+    cliArgs(profile, route),
+    cliInput(messages, profile.provider),
+    update,
+    route,
   );
 }
-export async function localRequest(profile, messages, signal, update) {
-  return runCLI(profile, signal, cliArgs(profile), cliInput(messages, profile.provider), update);
-}
-async function runCLI(profile, signal, args, input, update) {
+async function runCLI(profile, signal, args, input, update, route) {
+  if (profile.provider === 'codex' && !route) route = await currentRoute();
   const command = await resolveCLI(profile);
   const listing = input === null;
-  const permission = listing ? 'models:' + command : command;
+  const target = route ? JSON.stringify([command, route.provider, route.origin, route.envKey]) : command;
+  const permission = listing ? 'models:' + target : target;
+  const destination = route ? `\n服务：${route.host || route.provider}` : '';
   if (signal?.aborted) throw Error('已停止');
-  if (!trusted.has(permission) && !trusted.has(command)) {
+  if (!listing && route?.missingEnv)
+    throw Error(`Zotero 未检测到 ${route.envKey}，请检查 Codex 的密钥环境变量。`);
+  if (!trusted.has(permission) && !trusted.has(target)) {
     const win = Zotero.getMainWindow();
     if (
       !win?.confirm(
         listing
           ? profile.provider === 'codex'
-            ? `允许本次 Zotero 会话使用以下程序检查登录状态和模型列表？\n${command}\n\n仅查询状态和目录，可能联网，不发送论文或提问。`
+            ? `允许本次 Zotero 会话使用以下程序检查登录状态和模型列表？\n${command}${destination}\n\n仅查询状态和目录，可能联网，不发送论文或提问。`
             : `允许本次 Zotero 会话用以下程序查询模型列表？\n${command} models\n\n仅获取当前账号模型，可能联网，不发送提问或论文。`
-          : `本次 Zotero 会话允许运行以下本地程序？\n${command}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
+          : `本次 Zotero 会话允许运行以下本地程序？\n${command}${destination}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
       )
     )
       throw Error('已取消本地调用。');
@@ -310,6 +375,11 @@ async function runCLI(profile, signal, args, input, update) {
       'XDG_CONFIG_HOME',
     ])
       if (Services.env.exists(name)) environment[name] = Services.env.get(name);
+    if (route) {
+      if (JSON.stringify(route) !== JSON.stringify(await currentRoute()))
+        throw Error('Codex 配置已更改，请核对服务商后重试。');
+      if (route.envKey && !route.missingEnv) environment[route.envKey] = Services.env.get(route.envKey);
+    }
     if (signal?.aborted) throw Error('已停止');
     try {
       child = await runtime().call({
@@ -339,13 +409,17 @@ async function runCLI(profile, signal, args, input, update) {
       if (listing && profile.provider === 'codex' && args[0] === 'app-server') {
         const errors = readPipe(child.stderr).catch(() => '');
         try {
-          return await queryCodexModels(readChunks(child.stdout), (s) => child.stdin.write(s));
+          return await queryCodexModels(
+            readChunks(child.stdout),
+            (s) => child.stdin.write(s),
+            route.custom,
+          );
         } catch (e) {
           const reason = await Promise.race([
             errors,
             new Promise((resolve) => setTimeout(() => resolve(''), 150)),
           ]);
-          throw Error(codexError(reason) || e.message);
+          throw Error(codexError(reason, route.custom) || e.message);
         } finally {
           child.stdin.close().catch(() => {});
         }
@@ -368,7 +442,8 @@ async function runCLI(profile, signal, args, input, update) {
         if (listing) return loginState(status.exitCode, out + '\n' + err);
         if (status.exitCode !== 0 || !out)
           throw Error(
-            codexError(err) || `Codex 调用失败（退出码 ${status.exitCode}）。请先检查 CLI 登录状态。`,
+            codexError(err, route.custom || !!route.envKey) ||
+              `Codex 调用失败（退出码 ${status.exitCode}）。请检查当前服务商、模型和网络。`,
           );
       }
       if (listing && status.exitCode !== 0)

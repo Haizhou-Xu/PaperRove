@@ -1,6 +1,6 @@
 {
   "name": "paper-lens-zotero",
-  "version": "1.1.3",
+  "version": "1.1.4",
   "type": "module",
   "private": true,
   "scripts": {
@@ -11,10 +11,11 @@
     "katex": "0.19.1",
     "lucide-preact": "0.468.0",
     "marked": "15.0.12",
-    "preact": "10.26.9"
+    "preact": "10.29.8",
+    "smol-toml": "1.9.1"
   },
   "devDependencies": {
     "esbuild": "0.25.12",
-    "fflate": "0.8.2"
+    "fflate": "0.8.4"
   }
 }
