@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   parseAgyModels,
-  agyModelOptions,
+  localModelOptions,
   cliArgs,
   cliInput,
   listAgyModels,
@@ -46,7 +46,7 @@ test('model label stays separate from selectable ID; chat can switch back to CLI
 });
 test('manual IDs and profiles saved before 1.1.1 still support auto', async () => {
   assert.deepEqual(
-    agyModelOptions({ model: 'my-model' }).map(([id]) => id),
+    localModelOptions({ model: 'my-model' }).map(([id]) => id),
     ['auto', 'my-model'],
   );
   await assert.rejects(listAgyModels({ provider: 'claude' }), /Antigravity/);

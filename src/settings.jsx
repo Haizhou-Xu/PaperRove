@@ -1,10 +1,58 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
-import { Plus, Trash2, RefreshCw, Check, ChevronLeft, ArrowDownToLine, Square } from 'lucide-preact';
+import {
+  Plus,
+  Trash2,
+  RefreshCw,
+  Check,
+  ChevronLeft,
+  Square,
+  Pencil,
+  Terminal,
+  Cloud,
+  ChevronDown,
+  Copy,
+  AlertCircle,
+  CheckCircle2,
+  Plug,
+  SlidersHorizontal,
+  MessageSquare,
+  Layers,
+  Settings2,
+  NotebookPen,
+  PanelRight,
+  LoaderCircle,
+} from 'lucide-preact';
 import { modes, commands, endpoint, request, templates } from './core.js';
 import { Select } from './select.jsx';
-import { agyModelOptions, isCLI, resolveCLI, listAgyModels } from './cli.js';
+import {
+  localModelOptions,
+  isCLI,
+  resolveCLI,
+  listLocalModels,
+  checkCodexLogin,
+  hasLocalCatalog,
+} from './cli.js';
+import { effortNames, effortsFor } from './codex.js';
 import { providers, routes, bases, checkProvider, wire } from './providers.js';
-import { uid, active, secret, storeKey, forget, saveConfig, config, clearHistory } from './zotero.js';
+import {
+  uid,
+  active,
+  secret,
+  storeKey,
+  forget,
+  saveConfig,
+  config,
+  clearHistory,
+  copy,
+} from './zotero.js';
+const sections = [
+  ['api', '模型', MessageSquare],
+  ['vector', '向量', Layers],
+  ['prompts', '提示词', NotebookPen],
+  ['display', '外观', PanelRight],
+  ['other', '通用', Settings2],
+];
+const localNames = { codex: 'Codex CLI', claude: 'Claude Code', agy: 'Antigravity CLI' };
 export function Icon({ title, icon: I, action, disabled, children, cls = '' }) {
   return (
     <button
@@ -25,9 +73,15 @@ function Field({ name, value, set, type = 'text', ...args }) {
     <label class="field">
       <span>{name}</span>
       {type === 'area' ? (
-        <textarea value={value} onInput={(e) => set(e.currentTarget.value)} {...args} />
+        <textarea
+          aria-label={name}
+          value={value}
+          onInput={(e) => set(e.currentTarget.value)}
+          {...args}
+        />
       ) : (
         <input
+          aria-label={name}
           type={type}
           value={value}
           autocomplete="off"
@@ -58,12 +112,34 @@ export function Settings({ win, back, saved, startCommand }) {
     ),
     [msg, M] = useState(''),
     [fetched, setFetched] = useState(0),
-    [running, R] = useState(false);
+    [running, R] = useState(false),
+    [login, setLogin] = useState(''),
+    [advanced, setAdvanced] = useState(false),
+    [editing, setEditing] = useState(false),
+    [failed, setFailed] = useState(false);
   const draft = useRef({}),
     ctrl = useRef(),
     [key, K] = useState(''),
     p = active(c),
     cmd = c.commands[index];
+  const local = isCLI(p),
+    catalog = hasLocalCatalog(p),
+    codex = p.provider === 'codex';
+  const efforts = effortsFor(p);
+  const modelOptions = catalog ? localModelOptions(p) : (p.models || []).map((id) => [id, id]);
+  const selectedName = p.name === providers[p.provider] && c.profiles.length === 1 ? '默认配置' : p.name;
+  const hasModels = !!p.models?.length;
+  const chooseModel = (model) => {
+    editP({ model, effort: 'auto' });
+    setFailed(false);
+    M('已选择，请保存');
+  };
+  function clearState() {
+    setEditing(false);
+    setAdvanced(false);
+    setLogin('');
+    setFailed(false);
+  }
   useEffect(() => () => ctrl.current?.abort(), []);
   function resetRequest() {
     ctrl.current?.abort();
@@ -79,6 +155,10 @@ export function Settings({ win, back, saved, startCommand }) {
       resetRequest();
       q.models = [];
       q.modelLabels = {};
+      q.defaultModel = '';
+      q.modelEfforts = {};
+      q.effort = 'auto';
+      setLogin('');
     }
     if ('url' in patch) {
       K('');
@@ -91,6 +171,7 @@ export function Settings({ win, back, saved, startCommand }) {
   const editCmd = (patch) =>
     update({ commands: c.commands.map((v, j) => (j === index ? { ...v, ...patch } : v)) });
   function changeProfile(id) {
+    clearState();
     resetRequest();
     K(draft.current[id] || '');
     update({ active: id });
@@ -98,14 +179,21 @@ export function Settings({ win, back, saved, startCommand }) {
   function changeProvider(provider) {
     if (provider === (p.provider || 'chat')) return;
     const local = isCLI({ provider });
+    clearState();
     editP({
       provider,
       route: 'responses',
       url: bases[provider] || '',
       model: local ? 'auto' : '',
-      name: providers[provider],
+      name:
+        p.name === providers[p.provider] || p.name === '新配置' || p.name === 'Ollama'
+          ? providers[provider]
+          : p.name,
       models: [],
       modelLabels: {},
+      modelEfforts: {},
+      defaultModel: '',
+      effort: 'auto',
       embedding: '',
       remember: false,
       stream: !local,
@@ -113,6 +201,8 @@ export function Settings({ win, back, saved, startCommand }) {
     });
   }
   function newProfile() {
+    clearState();
+    setEditing(true);
     const id = uid();
     update({
       profiles: [...c.profiles, { id, name: '新配置', url: '', model: '', stream: true }],
@@ -127,19 +217,30 @@ export function Settings({ win, back, saved, startCommand }) {
   function keyFor(q) {
     return draft.current[q.id] ?? (existing(q) ? secret(existing(q)) : '');
   }
-  async function test(list = false) {
+  async function test(list = false, loginOnly = false) {
     if (ctrl.current) return;
-    const agyList = list && p.provider === 'agy';
-    R(true);
-    M(agyList ? '正在读取模型列表…' : '连接中…');
+    const localList = list && catalog;
+    R(loginOnly ? 'login' : list ? 'models' : 'test');
+    setFailed(false);
+    M(loginOnly ? '检查登录状态…' : list ? '正在获取模型…' : '正在测试连接…');
     const ctl = new win.AbortController();
     ctrl.current = ctl;
     const timer = setTimeout(() => ctl.abort(), isCLI(p) && !list ? 120000 : 30000);
     try {
       const start = Date.now();
-      const probe = p.provider === 'agy' && !list ? 'LENS-' + uid().slice(0, 7) : 'OK';
-      const result = agyList
-        ? await listAgyModels(p, ctl.signal)
+      if (codex) {
+        const state = await checkCodexLogin(p, ctl.signal);
+        if (ctrl.current !== ctl) return;
+        if (ctl.signal.aborted) throw Error('登录检查超时。');
+        setLogin(state);
+        if (loginOnly || (!list && state === 'signed-out')) {
+          M(state === 'signed-out' ? '' : '登录状态已更新');
+          return;
+        }
+      }
+      const probe = local && !list ? 'LENS-' + uid().slice(0, 7) : 'OK';
+      const result = localList
+        ? await listLocalModels(p, ctl.signal)
         : await request(
             p,
             keyFor(p),
@@ -151,8 +252,9 @@ export function Settings({ win, back, saved, startCommand }) {
       if (ctrl.current !== ctl) return;
       if (ctl.signal.aborted) throw Error('连接超时');
       if (list) {
-        const patch = agyList ? result : { models: result };
+        const patch = localList ? result : { models: result };
         if (!patch.models.length) {
+          setFailed(true);
           M('未返回模型，请手动填写模型 ID。');
           return;
         }
@@ -162,11 +264,15 @@ export function Settings({ win, back, saved, startCommand }) {
         }));
         setFetched((n) => n + 1);
         M(`找到 ${patch.models.length} 个模型`);
-      } else if (p.provider === 'agy' && !result.includes(probe)) {
+      } else if (local && !result.includes(probe)) {
+        setFailed(true);
         M('未收到测试短码，无法确认问题已送达。');
       } else M(`连接正常 · ${Date.now() - start} ms`);
     } catch (e) {
-      if (ctrl.current === ctl) M(ctl.signal.aborted ? '连接超时' : e.message);
+      if (ctrl.current === ctl) {
+        setFailed(true);
+        M(ctl.signal.aborted ? '连接超时，请重试。' : e.message);
+      }
     } finally {
       clearTimeout(timer);
       if (ctrl.current === ctl) {
@@ -213,49 +319,71 @@ export function Settings({ win, back, saved, startCommand }) {
       draft.current = {};
       K('');
       C(next);
+      setFailed(false);
       M('已保存');
       saved(next);
     } catch (e) {
+      setFailed(true);
       M(e.message || String(e));
     }
   }
   return (
-    <section class="settings">
+    <section class="settings preferences" data-tab={tab}>
       <header>
         {back && <Icon icon={ChevronLeft} action={back} title="返回" />}
+        <span class="brand" />
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>1.1.2</small>
+        <small>v1.1.3</small>
       </header>
       <div class="tabs">
-        {Object.entries({
-          api: '对话模型',
-          vector: '向量模型',
-          prompts: '提示词',
-          display: '侧边栏',
-          other: '其它',
-        }).map(([id, label]) => (
+        {sections.map(([id, label, I]) => (
           <button
+            key={id}
+            aria-pressed={id === tab}
             class={id === tab ? 'chosen' : ''}
             onClick={() => {
+              resetRequest();
+              setFailed(false);
               T(id);
               setFetched(0);
               M('');
             }}
           >
+            <I size={15} />
             {label}
           </button>
         ))}
       </div>
-      <div class="form scroll">
+      <div key={tab} class="form scroll">
         {tab === 'api' && (
           <>
-            <div class="line">
-              <Select
-                label="模型配置"
-                value={p.id}
-                options={Object.fromEntries(c.profiles.map((x) => [x.id, x.name]))}
-                onChange={changeProfile}
+            <div class="line profile-bar">
+              {editing ? (
+                <div class="rename">
+                  <input
+                    aria-label="配置名称"
+                    value={p.name}
+                    onInput={(e) => editP({ name: e.currentTarget.value })}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && p.name.trim()) setEditing(false);
+                    }}
+                  />
+                </div>
+              ) : (
+                <Select
+                  label="模型配置"
+                  value={p.id}
+                  options={Object.fromEntries(
+                    c.profiles.map((x) => [x.id, x.id === p.id ? selectedName : x.name]),
+                  )}
+                  onChange={changeProfile}
+                />
+              )}
+              <Icon
+                icon={editing ? Check : Pencil}
+                title={editing ? '完成命名' : '重命名配置'}
+                action={() => setEditing(!editing)}
               />
               <Icon icon={Plus} title="新增配置" action={newProfile} />
               <Icon
@@ -271,177 +399,244 @@ export function Settings({ win, back, saved, startCommand }) {
                 }}
               />
             </div>
-            <div class="field">
-              <span>接入方式</span>
-              <Select
-                label="接入方式"
-                options={providers}
-                value={p.provider || 'chat'}
-                onChange={changeProvider}
-              />
-            </div>
-            <Field name="配置名称" value={p.name} set={(name) => editP({ name })} />
-            {p.provider === 'cc' && (
-              <div class="field">
-                <span>代理路由</span>
+            <div class="connection-block">
+              <div class="area-title">
+                <span>接入方式</span>
+              </div>
+              <div class="provider-line">
+                {local ? <Terminal size={17} /> : <Cloud size={17} />}
                 <Select
-                  label="代理路由"
-                  options={routes}
-                  value={p.route || 'responses'}
-                  onChange={(route) => {
-                    resetRequest();
-                    editP({ route, models: [], model: '', embedding: '' });
-                  }}
+                  label="接入方式"
+                  options={providers}
+                  value={p.provider || 'chat'}
+                  onChange={changeProvider}
                 />
               </div>
-            )}
-            {isCLI(p) ? (
-              <>
-                <Field
-                  name="程序路径"
-                  value={p.executable || ''}
-                  set={(executable) => editP({ executable })}
-                  placeholder="自动查找或填写绝对路径"
-                />
-                <button
-                  class="soft"
-                  disabled={running}
-                  onClick={async () => {
-                    try {
-                      const executable = await resolveCLI(p);
-                      editP({ executable });
-                      M('已找到程序，未发送请求');
-                    } catch (e) {
-                      M(e.message);
-                    }
-                  }}
-                >
-                  检测本地程序
-                </button>
-                <small>使用 CLI 当前登录。测试会向它发送一条简短请求，可能消耗额度。仅支持文本。</small>
-              </>
-            ) : (
-              <>
-                <Field
-                  name="Base URL"
-                  value={p.url}
-                  placeholder="https://example.com/v1"
-                  set={(url) => editP({ url })}
-                />
-                <Field
-                  name="API Key"
-                  type="password"
-                  value={key}
-                  placeholder={
-                    existing(p) && !(p.id in draft.current)
-                      ? '留空沿用现有密钥（如有）'
-                      : '本地服务可留空'
-                  }
-                  set={(v) => {
-                    resetRequest();
-                    K(v);
-                    draft.current[p.id] = v;
-                    editP({ models: [] });
-                  }}
-                />
-                <div class="line">
-                  <CheckBox
-                    value={p.remember}
-                    label="记住密钥"
-                    change={(remember) => editP({ remember })}
-                  />
-                  <span class="spacer" />
-                  <button
-                    class="link"
-                    onClick={() => {
+              {p.provider === 'cc' && (
+                <div class="field">
+                  <span>代理路由</span>
+                  <Select
+                    label="代理路由"
+                    options={routes}
+                    value={p.route || 'responses'}
+                    onChange={(route) => {
                       resetRequest();
-                      editP({ models: [] });
-                      draft.current[p.id] = '';
-                      K('');
-                      M('保存后清除密钥');
+                      editP({ route, models: [], model: '', embedding: '' });
                     }}
-                  >
-                    清除密钥
-                  </button>
+                  />
                 </div>
-              </>
-            )}
-            {p.provider === 'agy' && (
-              <div class="field">
-                <span>模型</span>
-                <Select
-                  key={p.id + ':agy:' + fetched}
-                  searchable
-                  openOnMount={fetched > 0}
-                  disabled={running}
-                  label="选择模型"
-                  value={p.model?.trim() || 'auto'}
-                  options={agyModelOptions(p)}
-                  action={() => test(true)}
-                  actionLabel={p.models?.length ? '刷新模型列表' : '获取模型'}
-                  onChange={(model) => {
-                    editP({ model });
-                    M('已选择，请保存');
-                  }}
-                />
+              )}
+              {local ? (
+                <>
+                  <div class="connection-state">
+                    <span class={'client-state ' + (codex ? login : '')}>
+                      <i />
+                      {codex
+                        ? login === 'signed-in'
+                          ? 'CLI 已登录'
+                          : login === 'signed-out'
+                            ? 'CLI 未登录'
+                            : '登录状态未检查'
+                        : p.executable
+                          ? '已指定本地程序'
+                          : '自动查找本地程序'}
+                    </span>
+                    {codex ? (
+                      <button class="link" disabled={!!running} onClick={() => test(false, true)}>
+                        <RefreshCw size={13} />
+                        检查登录
+                      </button>
+                    ) : (
+                      <button class="link" onClick={() => setAdvanced(true)}>
+                        程序路径
+                      </button>
+                    )}
+                  </div>
+                  {codex && login === 'signed-out' && (
+                    <div class="login-hint">
+                      <AlertCircle size={16} />
+                      <div>
+                        <b>请先在终端登录</b>
+                        <div class="line">
+                          <code>codex login</code>
+                          <Icon
+                            title="复制登录命令"
+                            icon={Copy}
+                            action={() => {
+                              copy('codex login');
+                              M('已复制登录命令');
+                            }}
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <Field
+                    name="Base URL"
+                    value={p.url}
+                    placeholder="https://example.com/v1"
+                    set={(url) => editP({ url })}
+                  />
+                  <Field
+                    name="API Key"
+                    type="password"
+                    value={key}
+                    placeholder={
+                      existing(p) && !(p.id in draft.current)
+                        ? '留空沿用现有密钥（如有）'
+                        : '本地服务可留空'
+                    }
+                    set={(v) => {
+                      resetRequest();
+                      K(v);
+                      draft.current[p.id] = v;
+                      editP({ models: [] });
+                    }}
+                  />
+                  <div class="line">
+                    <CheckBox
+                      value={p.remember}
+                      label="记住密钥"
+                      change={(remember) => editP({ remember })}
+                    />
+                    <span class="spacer" />
+                    <button
+                      class="link"
+                      onClick={() => {
+                        resetRequest();
+                        editP({ models: [] });
+                        draft.current[p.id] = '';
+                        K('');
+                        M('保存后清除密钥');
+                      }}
+                    >
+                      清除密钥
+                    </button>
+                  </div>
+                </>
+              )}
+            </div>
+            <div class="connection-block model-block">
+              <div class="area-title">
+                <span>对话模型</span>
+                {(!local || catalog) && (
+                  <button class="link fetch-models" disabled={!!running} onClick={() => test(true)}>
+                    <RefreshCw size={13} />
+                    {hasModels ? '刷新模型' : '获取模型'}
+                  </button>
+                )}
               </div>
-            )}
-            <Field
-              name={p.provider === 'agy' ? '模型 ID' : '模型名称'}
-              value={p.model}
-              placeholder="填写模型 ID"
-              set={(model) => editP({ model })}
-            />
-            {p.provider !== 'agy' && !!p.models?.length && (
-              <Select
-                key={p.id + ':' + fetched}
-                searchable
-                openOnMount={fetched > 0}
-                label="选择模型"
-                placeholder={`选择模型（${p.models.length}）`}
-                value={p.model}
-                onChange={(model) => {
-                  editP({ model });
-                  M('已选择，请保存');
-                }}
-                options={p.models.map((m) => [m, m])}
-              />
-            )}
-            <div class="line connection-actions">
-              {!isCLI(p) && (
+              {catalog || hasModels ? (
+                <div class="model-line">
+                  <Select
+                    key={p.id + ':catalog:' + fetched}
+                    searchable
+                    openOnMount={fetched > 0}
+                    disabled={!!running}
+                    label="选择模型"
+                    value={p.model?.trim() || (local ? 'auto' : '')}
+                    options={modelOptions}
+                    placeholder={p.model?.trim() || `选择模型（${p.models?.length || 0}）`}
+                    action={!local || catalog ? () => test(true) : undefined}
+                    actionLabel={hasModels ? '刷新模型列表' : '获取模型'}
+                    onChange={chooseModel}
+                  />
+                </div>
+              ) : (
+                <input
+                  class="model-id"
+                  aria-label="模型 ID"
+                  value={p.model}
+                  placeholder="填写模型 ID"
+                  onInput={(e) => editP({ model: e.currentTarget.value })}
+                />
+              )}
+              {efforts.length > 0 && (
+                <div class="field effort">
+                  <span>推理强度</span>
+                  <Select
+                    label="推理强度"
+                    value={efforts.includes(p.effort) ? p.effort : 'auto'}
+                    options={['auto', ...efforts].map((v) => [v, effortNames[v]])}
+                    onChange={(effort) => editP({ effort })}
+                  />
+                </div>
+              )}
+              {!local && (
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
               )}
-              <span class="spacer" />
-              {(!isCLI(p) || p.provider === 'agy') && (
-                <button class="soft" disabled={running} onClick={() => test(true)}>
-                  <ArrowDownToLine size={13} />
-                  {p.provider === 'agy' && p.models?.length ? '刷新模型' : '获取模型'}
-                </button>
-              )}
-              {running ? (
-                <button
-                  class="soft"
-                  onClick={() => {
-                    resetRequest();
-                    M('已取消');
-                  }}
-                >
-                  <Square size={13} />
-                  取消
-                </button>
-              ) : (
-                <button class="soft" onClick={() => test()}>
-                  测试
-                </button>
+              {codex && hasModels && (
+                <small class="catalog-count">{p.models.length} 个文本模型 · 可用权限以账号为准</small>
               )}
             </div>
-            {!isCLI(p) && (
-              <small>
-                {p.provider === 'cc'
-                  ? '所选材料将经 CC Switch 本地路由转发给当前供应商。'
-                  : '提问将把所选材料发送至该地址。测试仅发送一条简短消息。'}
-              </small>
+            {(local || hasModels) && (
+              <div class="connection-block advanced">
+                <button
+                  class="advanced-title"
+                  aria-expanded={advanced}
+                  onClick={() => setAdvanced(!advanced)}
+                >
+                  <SlidersHorizontal size={15} />
+                  高级设置
+                  <span class="spacer" />
+                  <ChevronDown size={15} />
+                </button>
+                <div class="extra-fields" hidden={!advanced}>
+                  {local && (
+                    <>
+                      <div class="area-title">
+                        <span>程序路径</span>
+                        <button
+                          class="link"
+                          disabled={!!running}
+                          onClick={async () => {
+                            try {
+                              const executable = await resolveCLI(p);
+                              editP({ executable });
+                              setFailed(false);
+                              M('已找到程序，未发送请求');
+                            } catch (e) {
+                              setFailed(true);
+                              M(e.message);
+                            }
+                          }}
+                        >
+                          检测本地程序
+                        </button>
+                      </div>
+                      <input
+                        aria-label="程序路径"
+                        title={p.executable || ''}
+                        class="path-input"
+                        value={p.executable || ''}
+                        placeholder="自动查找或填写绝对路径"
+                        onInput={(e) => editP({ executable: e.currentTarget.value })}
+                      />
+                    </>
+                  )}
+                  {(catalog || hasModels) && (
+                    <Field
+                      name="模型 ID"
+                      value={p.model}
+                      placeholder="填写模型 ID"
+                      set={(model) => editP({ model, effort: 'auto' })}
+                    />
+                  )}
+                </div>
+              </div>
             )}
+            <small class="privacy-line">
+              {local
+                ? `仅文本 · 使用 ${localNames[p.provider]} 当前账号`
+                : p.provider === 'cc'
+                  ? '请求通过 CC Switch 路由至所选服务商。'
+                  : '所选材料将发送至配置的接口。'}
+              <br />
+              测试仅发送短消息，可能消耗额度。
+            </small>
           </>
         )}
         {tab === 'vector' && !['chat', 'responses'].includes(wire(p)) && (
@@ -616,11 +811,39 @@ export function Settings({ win, back, saved, startCommand }) {
           </>
         )}
       </div>
+      {msg && (
+        <div class={'feedback ' + (failed ? 'failure' : running ? 'busy' : 'done')} role="status">
+          {running ? (
+            <LoaderCircle class="rotating" size={15} />
+          ) : failed ? (
+            <AlertCircle size={15} />
+          ) : (
+            <CheckCircle2 size={15} />
+          )}
+          <span>{msg}</span>
+        </div>
+      )}
       <footer>
-        <span role="status">{msg}</span>
-        <button class="primary" onClick={submit} disabled={running}>
-          <Check size={15} />
-          保存
+        {running ? (
+          <button
+            class="test-action"
+            onClick={() => {
+              resetRequest();
+              M('已取消');
+            }}
+          >
+            <Square size={14} />
+            取消
+          </button>
+        ) : tab === 'api' ? (
+          <button class="test-action" title="测试" onClick={() => test()}>
+            <Plug size={15} />
+            测试连接
+          </button>
+        ) : null}
+        <button class="primary" onClick={submit} disabled={!!running}>
+          <Check size={16} />
+          保存配置
         </button>
       </footer>
     </section>

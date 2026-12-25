@@ -15,7 +15,7 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 ## 安装与更新
 
 1. 从上方链接下载 `paper-lens.xpi`，不要解压。打开 Zotero → 工具 → 插件 → 齿轮 → 从文件安装插件。
-2. 点击工具栏红紫色圆环，进入设置 → Paper Lens → 对话模型。点「+」新建配置，选择接入方式。测试会向所选服务发送一条简短消息，可能消耗额度。测试通过后点保存。
+2. 点击工具栏红紫色圆环，进入设置 → Paper Lens → 模型。点「+」新建配置，选择接入方式。铅笔按钮可重命名配置。「测试连接」会向所选服务发送一条简短消息，可能消耗额度。点「保存配置」应用更改。
 3. 打开有文字层的 PDF，点「分析文献」。也可用 Ctrl+/ 或 ⌘+/ 打开浮窗。按回车发送，Shift+回车换行，Esc 停止。
 
 **已有 1.0.x**：手动覆盖安装一次，不用卸载。插件 ID 保持 `paper-lens@local.zotero`。从 1.1.0 起，Zotero 可以通过 GitHub Releases 的 `updates.json` 检查后续更新。自动安装取决于客户端设置与网络；这不是账号、密钥或会话的跨设备同步。
@@ -28,12 +28,18 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 | OpenAI Responses | 选 Responses，填模型和 API Key | 请求使用 `store: false` |
 | Anthropic Messages | 选 Messages，填模型 ID 和 API Key | 不将订阅令牌用作 API Key |
 | Google Gemini | 填 Gemini API Key 和模型名 | 使用 `v1beta` generateContent 或流式接口 |
-| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。点「检测本地程序」，Antigravity 可点「获取模型」；其它 CLI 使用 `auto` 或手填模型 ID | 仅文字。Antigravity 支持流式显示，另两种生成完后显示 |
+| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。Codex 和 Antigravity 可点「获取模型」，Claude Code 可用 `auto` 或手填模型 ID。程序路径在「高级设置」 | 仅文字。Antigravity 支持流式显示，另两种生成完后显示 |
 | CC Switch | 在 CC Switch 启动路由或聚合，填本机根地址，例如 `http://127.0.0.1:15721`，选路由和模型 | 可以选 Codex Responses、Claude Messages、Chat、Gemini、Antigravity。版本及可转发账号由 CC Switch 和供应商决定 |
 
 API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。Paper Lens 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
 
-**Antigravity 模型选择（1.1.1 起）**：在「设置 → Paper Lens → 对话模型」选择「本地 · Antigravity CLI」，点「获取模型」，核对程序路径后，按名称或 ID 搜索并选择，最后保存。插件只调用 `agy models` 获取当前列表，不会提交论文或测试提问。保存后可从侧栏或浮窗切换模型。「自动（CLI 默认）」不传 `--model`，指定模型则传实际 ID。切换账号后请点「刷新模型」并重新选择。若列表为空或获取失败，在终端运行 `agy models` 检查登录，也可手填模型 ID。查询列表和批准模型问答分开处理。
+### Codex CLI 模型选择（1.1.3 起）
+
+1. 在「模型」页选择「本地 · Codex CLI」，点「检查登录」。如果显示未登录，在终端运行 `codex login`，按照提示完成授权后返回插件检查。`codex login status` 可在终端核对状态。插件不会自动登录或复制令牌。
+2. 点击「获取模型」。插件通过当前 CLI 的本地 `app-server` 标准输入输出通道调用 `model/list`，仅查询登录状态及模型目录，不新建对话、不发送论文。未登录时也可能列出候选模型，列表不等于真实账号权限。
+3. 选择文本模型和可选推理强度，点「保存配置」。切换模型会将推理强度恢复为跟随模型。目录不可用时，展开「高级设置」重新检测程序或填写模型 ID。使用 CC Switch 的用户应选择「CC Switch · 本地代理」而非依赖自定义 CLI 配置。
+
+**Antigravity 模型选择**：在「模型」中选择「本地 · Antigravity CLI」，点「获取模型」，核对程序路径后，按名称或 ID 搜索并选择，最后保存。插件只调用 `agy models` 获取当前列表，不会提交论文或测试提问。保存后可从侧栏或浮窗切换模型。「自动（CLI 默认）」不传 `--model`，指定模型则传实际 ID。切换账号后请点「刷新模型」并重新选择。若列表为空或获取失败，在终端运行 `agy models` 检查登录，也可在「高级设置」手填模型 ID。查询列表和批准模型问答分开处理。
 
 **本地 CLI 不等于离线模型。** 请先在终端确认目标账号可用。插件不读取账号文件、Cookie 或 OAuth 令牌。请勿在 API Key 字段填写这些内容。首次执行前核对完整路径，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
 
@@ -42,7 +48,7 @@ API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型�
 ### Antigravity 没收到问题时
 
 1. 确认设置页版本为 **1.1.2** 或更高。旧版的固定 `--print` 文本可能成为模型唯一收到的指令，1.1.2 用 `stream-json` 把问题、历史和所选材料合并为单条 `user` 消息。需要支持该输入与输出格式的 `agy` 版本。
-2. 在「对话模型」中选择「本地 · Antigravity CLI」，点「获取模型」，选好模型并保存。「测试」会发送一条随机短码验证消息确实送达，会消耗一次调用。测试和问答均可取消。若有运行许可确认框，请先核对程序路径，批准或取消。
+2. 在「模型」中选择「本地 · Antigravity CLI」，点「获取模型」，选好模型并保存。「测试连接」会发送一条随机短码验证消息确实送达，会消耗一次调用。测试和问答均可取消。若有运行许可确认框，请先核对程序路径，批准或取消。
 3. 旧的失败回答不会自动修复。请新建对话，打开论文后选「智能追问」或「PDF 全文」再发问题。普通「对话模式」不会自动发送论文。若请求超时或取消，输入保留，可以修改后重发。
 
 ## 阅读与追问

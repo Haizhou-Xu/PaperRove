@@ -1,4 +1,6 @@
+import { codexError, effortsFor, loginState, queryCodexModels } from './codex.js';
 export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
+export const hasLocalCatalog = (p) => ['agy', 'codex'].includes(p.provider);
 export const isCLI = (p) => Object.hasOwn(cliTools, p.provider || '');
 const trusted = new Set();
 const processes = new Set();
@@ -16,11 +18,15 @@ export function parseAgyModels(output) {
   if (!models.size) throw Error('未取得可用模型，请在终端运行 agy models 检查登录和列表格式。');
   return { models: [...models.keys()], modelLabels: Object.fromEntries(models) };
 }
-export function agyModelOptions(p) {
+export function localModelOptions(p) {
   const ids = new Set(['auto', ...(p.models || []), p.model?.trim()]);
   return [...ids].filter(Boolean).map((id) => {
     const name = p.modelLabels?.[id];
-    return [id, id === 'auto' ? '自动（CLI 默认）' : typeof name === 'string' ? name : id, id];
+    const auto =
+      p.provider === 'codex' && p.defaultModel
+        ? `自动 · ${p.modelLabels?.[p.defaultModel] || p.defaultModel}`
+        : '自动（CLI 默认）';
+    return [id, id === 'auto' ? auto : typeof name === 'string' ? name : id, id];
   });
 }
 export function stopLocal() {
@@ -60,6 +66,7 @@ export function cliArgs(p) {
         'web_search="disabled"',
         '--color',
         'never',
+        ...(effortsFor(p).includes(p.effort) ? ['-c', `model_reasoning_effort="${p.effort}"`] : []),
         ...model,
         '-',
       ];
@@ -234,6 +241,20 @@ export async function listAgyModels(profile, signal) {
   const output = await runCLI(profile, signal, ['models'], null);
   return parseAgyModels(output);
 }
+export async function checkCodexLogin(profile, signal) {
+  if (profile.provider !== 'codex') throw Error('请选择 Codex CLI。');
+  return runCLI(profile, signal, ['login', 'status'], null);
+}
+export async function listLocalModels(profile, signal) {
+  if (profile.provider === 'agy') return listAgyModels(profile, signal);
+  if (profile.provider !== 'codex') throw Error('此客户端不支持查询模型。');
+  return runCLI(
+    profile,
+    signal,
+    ['app-server', '--listen', 'stdio://', '--disable', 'hooks', '--disable', 'apps'],
+    null,
+  );
+}
 export async function localRequest(profile, messages, signal, update) {
   return runCLI(profile, signal, cliArgs(profile), cliInput(messages, profile.provider), update);
 }
@@ -247,7 +268,9 @@ async function runCLI(profile, signal, args, input, update) {
     if (
       !win?.confirm(
         listing
-          ? `允许本次 Zotero 会话用以下程序查询模型列表？\n${command} models\n\n仅获取当前账号模型，可能联网，不发送提问或论文。`
+          ? profile.provider === 'codex'
+            ? `允许本次 Zotero 会话使用以下程序检查登录状态和模型列表？\n${command}\n\n仅查询状态和目录，可能联网，不发送论文或提问。`
+            : `允许本次 Zotero 会话用以下程序查询模型列表？\n${command} models\n\n仅获取当前账号模型，可能联网，不发送提问或论文。`
           : `本次 Zotero 会话允许运行以下本地程序？\n${command}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
       )
     )
@@ -313,6 +336,20 @@ async function runCLI(profile, signal, args, input, update) {
       }
     };
     const execute = async () => {
+      if (listing && profile.provider === 'codex' && args[0] === 'app-server') {
+        const errors = readPipe(child.stderr).catch(() => '');
+        try {
+          return await queryCodexModels(readChunks(child.stdout), (s) => child.stdin.write(s));
+        } catch (e) {
+          const reason = await Promise.race([
+            errors,
+            new Promise((resolve) => setTimeout(() => resolve(''), 150)),
+          ]);
+          throw Error(codexError(reason) || e.message);
+        } finally {
+          child.stdin.close().catch(() => {});
+        }
+      }
       if (profile.provider === 'agy' && !listing) {
         const errors = readPipe(child.stderr).catch(() => '');
         const [answer] = await Promise.all([readAgyResult(child.stdout, update), send()]);
@@ -327,6 +364,13 @@ async function runCLI(profile, signal, args, input, update) {
         send(),
       ]);
       if (signal?.aborted) throw Error('已停止');
+      if (profile.provider === 'codex') {
+        if (listing) return loginState(status.exitCode, out + '\n' + err);
+        if (status.exitCode !== 0 || !out)
+          throw Error(
+            codexError(err) || `Codex 调用失败（退出码 ${status.exitCode}）。请先检查 CLI 登录状态。`,
+          );
+      }
       if (listing && status.exitCode !== 0)
         throw Error(`获取模型失败（退出码 ${status.exitCode}），请在终端运行 agy models 检查登录。`);
       if (status.exitCode !== 0 || (!out && !listing)) {

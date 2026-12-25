@@ -1,5 +1,5 @@
 import { marker } from './citations.js';
-import { agyModelOptions, isCLI, localRequest } from './cli.js';
+import { localModelOptions, hasLocalCatalog, isCLI, localRequest } from './cli.js';
 import { apiSpec, responseText, wire } from './providers.js';
 export const modes = {
   chat: '对话模式',
@@ -202,8 +202,8 @@ export function modelIDs(payload) {
 export function modelEntries(profiles) {
   const entries = [];
   for (const p of profiles) {
-    if (p.provider === 'agy') {
-      for (const [id, name] of agyModelOptions(p))
+    if (hasLocalCatalog(p)) {
+      for (const [id, name] of localModelOptions(p))
         entries.push([
           JSON.stringify([p.id, id]),
           profiles.length === 1 ? name : `${p.name} · ${name}`,
@@ -238,6 +238,7 @@ export function switchModel(cfg, key) {
         : {
             ...p,
             model,
+            ...(p.provider === 'codex' && model !== p.model ? { effort: 'auto' } : {}),
             models: modelIDs([...(p.models || []), p.model]).filter((v) => !isCLI(p) || v !== 'auto'),
           },
     ),
