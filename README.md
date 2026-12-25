@@ -28,7 +28,7 @@ Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, fo
 | OpenAI Responses | 选 Responses，填模型和 API Key | 请求使用 `store: false` |
 | Anthropic Messages | 选 Messages，填模型 ID 和 API Key | 不将订阅令牌用作 API Key |
 | Google Gemini | 填 Gemini API Key 和模型名 | 使用 `v1beta` generateContent 或流式接口 |
-| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。点「检测本地程序」，Antigravity 可点「获取模型」；其它 CLI 使用 `auto` 或手填模型 ID | 分别调用 `codex`、`claude`、`agy`。目前仅文字，生成完后显示 |
+| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。点「检测本地程序」，Antigravity 可点「获取模型」；其它 CLI 使用 `auto` 或手填模型 ID | 仅文字。Antigravity 支持流式显示，另两种生成完后显示 |
 | CC Switch | 在 CC Switch 启动路由或聚合，填本机根地址，例如 `http://127.0.0.1:15721`，选路由和模型 | 可以选 Codex Responses、Claude Messages、Chat、Gemini、Antigravity。版本及可转发账号由 CC Switch 和供应商决定 |
 
 API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。Paper Lens 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
@@ -38,6 +38,12 @@ API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型�
 **本地 CLI 不等于离线模型。** 请先在终端确认目标账号可用。插件不读取账号文件、Cookie 或 OAuth 令牌。请勿在 API Key 字段填写这些内容。首次执行前核对完整路径，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
 
 插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行并忽略用户自定义配置，Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。macOS 优先，Windows 仅接受原生 `.exe`，未实测。实际可用性取决于客户端版本、授权范围和供应商条款。
+
+### Antigravity 没收到问题时
+
+1. 确认设置页版本为 **1.1.2** 或更高。旧版的固定 `--print` 文本可能成为模型唯一收到的指令，1.1.2 用 `stream-json` 把问题、历史和所选材料合并为单条 `user` 消息。需要支持该输入与输出格式的 `agy` 版本。
+2. 在「对话模型」中选择「本地 · Antigravity CLI」，点「获取模型」，选好模型并保存。「测试」会发送一条随机短码验证消息确实送达，会消耗一次调用。测试和问答均可取消。若有运行许可确认框，请先核对程序路径，批准或取消。
+3. 旧的失败回答不会自动修复。请新建对话，打开论文后选「智能追问」或「PDF 全文」再发问题。普通「对话模式」不会自动发送论文。若请求超时或取消，输入保留，可以修改后重发。
 
 ## 阅读与追问
 

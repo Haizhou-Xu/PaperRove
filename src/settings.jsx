@@ -1,5 +1,5 @@
 import { useState, useRef, useEffect } from 'preact/hooks';
-import { Plus, Trash2, RefreshCw, Check, ChevronLeft, ArrowDownToLine } from 'lucide-preact';
+import { Plus, Trash2, RefreshCw, Check, ChevronLeft, ArrowDownToLine, Square } from 'lucide-preact';
 import { modes, commands, endpoint, request, templates } from './core.js';
 import { Select } from './select.jsx';
 import { agyModelOptions, isCLI, resolveCLI, listAgyModels } from './cli.js';
@@ -137,12 +137,13 @@ export function Settings({ win, back, saved, startCommand }) {
     const timer = setTimeout(() => ctl.abort(), isCLI(p) && !list ? 120000 : 30000);
     try {
       const start = Date.now();
+      const probe = p.provider === 'agy' && !list ? 'LENS-' + uid().slice(0, 7) : 'OK';
       const result = agyList
         ? await listAgyModels(p, ctl.signal)
         : await request(
             p,
             keyFor(p),
-            [{ role: 'user', content: 'Reply with OK.' }],
+            [{ role: 'user', content: `Reply with exactly ${probe} and nothing else.` }],
             ctl.signal,
             undefined,
             list ? 'models' : 'chat/completions',
@@ -161,6 +162,8 @@ export function Settings({ win, back, saved, startCommand }) {
         }));
         setFetched((n) => n + 1);
         M(`找到 ${patch.models.length} 个模型`);
+      } else if (p.provider === 'agy' && !result.includes(probe)) {
+        M('未收到测试短码，无法确认问题已送达。');
       } else M(`连接正常 · ${Date.now() - start} ms`);
     } catch (e) {
       if (ctrl.current === ctl) M(ctl.signal.aborted ? '连接超时' : e.message);
@@ -222,7 +225,7 @@ export function Settings({ win, back, saved, startCommand }) {
         {back && <Icon icon={ChevronLeft} action={back} title="返回" />}
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>1.1.1</small>
+        <small>1.1.2</small>
       </header>
       <div class="tabs">
         {Object.entries({
@@ -404,7 +407,7 @@ export function Settings({ win, back, saved, startCommand }) {
                 options={p.models.map((m) => [m, m])}
               />
             )}
-            <div class="line">
+            <div class="line connection-actions">
               {!isCLI(p) && (
                 <CheckBox value={p.stream} label="流式输出" change={(stream) => editP({ stream })} />
               )}
@@ -415,9 +418,22 @@ export function Settings({ win, back, saved, startCommand }) {
                   {p.provider === 'agy' && p.models?.length ? '刷新模型' : '获取模型'}
                 </button>
               )}
-              <button class="soft" disabled={running} onClick={() => test()}>
-                测试
-              </button>
+              {running ? (
+                <button
+                  class="soft"
+                  onClick={() => {
+                    resetRequest();
+                    M('已取消');
+                  }}
+                >
+                  <Square size={13} />
+                  取消
+                </button>
+              ) : (
+                <button class="soft" onClick={() => test()}>
+                  测试
+                </button>
+              )}
             </div>
             {!isCLI(p) && (
               <small>

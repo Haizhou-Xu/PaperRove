@@ -999,6 +999,32 @@ th {
 .form .choice {
   justify-content: space-between;
   user-select: none;
+  min-height: 32px;
+  max-height: 38px;
+}
+.form > button.choice {
+  flex: 0 0 34px;
+}
+.settings .field > .choice,
+.settings .line > .choice {
+  flex: 1 1 0;
+  height: 34px;
+}
+.settings .form .connection-actions {
+  flex-wrap: wrap;
+}
+.settings .connection-actions button {
+  flex-shrink: 0;
+}
+.waiting-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  justify-content: space-between;
+}
+.waiting-row button {
+  color: var(--hot);
+  flex: none;
 }
 .form .choice:is(:hover, [aria-expanded='true']) {
   border-color: var(--accent);

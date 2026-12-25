@@ -253,7 +253,7 @@ export async function request(
 ) {
   if (isCLI(profile)) {
     if (kind !== 'chat/completions') throw Error('本地 CLI 不提供此接口。');
-    return localRequest(profile, messages, signal);
+    return localRequest(profile, messages, signal, update);
   }
   endpoint(profile.url);
   const { url: api, headers, body } = apiSpec(profile, key, messages, kind, endpoint);

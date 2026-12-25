@@ -66,6 +66,25 @@ const chips = [
   ['improve', 'Improve writing', PenLine],
 ];
 const empty = (ctx) => ({ key: ctx.key, id: uid(), title: ctx.title, messages: [] });
+function Waiting({ label, onStop }) {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    setSeconds(0);
+    const id = setInterval(() => setSeconds((t) => t + 1), 1000);
+    return () => clearInterval(id);
+  }, [label]);
+  return (
+    <div class="content reading-state waiting-row" role="status">
+      <span>
+        {label} {seconds}s
+      </span>
+      <button title="停止本次请求" onClick={onStop}>
+        <Square size={12} />
+        停止
+      </button>
+    </div>
+  );
+}
 const required = {
   mark: '返回纯 JSON 数组，最多 8 项。每项为 {"doc":1,"page":1,"kind":"方法","quote":"材料中该页连续的原文完整句子，不翻译不改写","comment":"解读"}。doc 和 page 必须来自材料标识。kind 限背景、方法、结果、局限、结论。',
   tags: '仅输出 JSON 数组，每项如 {"doc":1,"tags":["标签一","标签二"]}，doc 为文献编号。',
@@ -395,7 +414,14 @@ export function Panel({ ctl, ctx, side, event }) {
         return;
       }
       restartTimeout();
-      P({ state: material.segmented ? '正在汇总各段证据…' : '正在回答…', user });
+      P({
+        state: material.segmented
+          ? '正在汇总各段证据…'
+          : p.provider === 'agy'
+            ? '正在等待 Antigravity…'
+            : '正在回答…',
+        user,
+      });
       let lastPaint = 0;
       const answer = await request(p, secret(p), messages, signal, (text) => {
         const now = Date.now();
@@ -734,7 +760,10 @@ export function Panel({ ctl, ctx, side, event }) {
                       {markdown(pending.text, pending.refs, act, true, showSource)}
                     </div>
                   ) : (
-                    pending.user && <div class="content reading-state">{pending.state}</div>
+                    <Waiting
+                      label={pending.user ? pending.state : '正在处理…'}
+                      onStop={() => task.current?.abort()}
+                    />
                   )}
                 </article>
               )}
