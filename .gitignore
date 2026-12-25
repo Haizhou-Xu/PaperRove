@@ -1,0 +1,10 @@
+node_modules/
+dist/
+*.xpi
+updates.json
+SHA256SUMS
+.env*
+*.log
+.DS_Store
+*.sqlite*
+paper-lens-history.json

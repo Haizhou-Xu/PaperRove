@@ -1,0 +1,72 @@
+# Paper Lens for Zotero
+
+[![Zotero 10](https://img.shields.io/badge/Zotero-10-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/paper-lens)](https://github.com/Haizhou-Xu/paper-lens/releases/latest) [![Build](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml)
+
+**[下载 paper-lens.xpi](https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/paper-lens.xpi)** · [版本记录](https://github.com/Haizhou-Xu/paper-lens/releases) · [反馈问题](https://github.com/Haizhou-Xu/paper-lens/issues)
+
+在 Zotero 内精读论文、回到原文核对引用、就证据继续追问，再把结论写入研究笔记。插件免费，无需激活。可连接自选 API、本地模型、官方命令行客户端和 CC Switch 本地路由。
+
+Paper Lens is a Chinese-language reading assistant for Zotero 10. Read a PDF, follow citations back to the source, compare papers and save structured notes. Bring your own model provider. No subscription or credits are included.
+
+<p align="center"><img src="docs/reader.png" width="31%" alt="PDF 阅读与公式"/> <img src="docs/evidence.png" width="31%" alt="原文出处"/> <img src="docs/providers.png" width="31%" alt="接入方式"/></p>
+
+*Zotero 10.0.11 隔离环境实测界面。截图使用自制 PDF 和模拟模型，不包含用户资料。*
+
+## 安装与更新
+
+1. 从上方链接下载 `paper-lens.xpi`，不要解压。打开 Zotero → 工具 → 插件 → 齿轮 → 从文件安装插件。
+2. 点击工具栏红紫色圆环，进入设置 → Paper Lens → 对话模型。点「+」新建配置，选择接入方式。测试会向所选服务发送一条简短消息，可能消耗额度。测试通过后点保存。
+3. 打开有文字层的 PDF，点「分析文献」。也可用 Ctrl+/ 或 ⌘+/ 打开浮窗。按回车发送，Shift+回车换行，Esc 停止。
+
+**已有 1.0.x**：手动覆盖安装一次，不用卸载。插件 ID 保持 `paper-lens@local.zotero`。从 1.1.0 起，Zotero 可以通过 GitHub Releases 的 `updates.json` 检查后续更新。自动安装取决于客户端设置与网络；这不是账号、密钥或会话的跨设备同步。
+
+## 连接模型
+
+| 接入方式 | 配置 | 说明 |
+| --- | --- | --- |
+| Chat Completions | 兼容接口的 Base URL、模型 ID、所需密钥 | 可用本地 Ollama 的 `http://127.0.0.1:11434/v1`。先启动服务并准备模型 |
+| OpenAI Responses | 选 Responses，填模型和 API Key | 请求使用 `store: false` |
+| Anthropic Messages | 选 Messages，填模型 ID 和 API Key | 不将订阅令牌用作 API Key |
+| Google Gemini | 填 Gemini API Key 和模型名 | 使用 `v1beta` generateContent 或流式接口 |
+| 本地 Codex、Claude Code、Antigravity | 先在官方 CLI 中登录。点「检测本地程序」，模型留 `auto` 或指定可用 ID | 分别调用 `codex`、`claude`、`agy`。目前仅文字，生成完后显示 |
+| CC Switch | 在 CC Switch 启动路由或聚合，填本机根地址，例如 `http://127.0.0.1:15721`，选路由和模型 | 可以选 Codex Responses、Claude Messages、Chat、Gemini、Antigravity。版本及可转发账号由 CC Switch 和供应商决定 |
+
+API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型」搜索和选择；不提供列表时手填模型 ID。切换接口建议新建配置和新对话，以免携带旧的聊天正文。CC Switch 需要本地代理在运行，若启用了网关密钥，填网关允许使用的密钥。Paper Lens 不导入 CC Switch 的账号库，不代替它登录，不保证所有登录方式都允许转发。
+
+**本地 CLI 不等于离线模型。** 请先在终端确认目标账号可用。插件不读取账号文件、Cookie 或 OAuth 令牌。请勿在 API Key 字段填写这些内容。首次执行前核对完整路径，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
+
+插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行并忽略用户自定义配置，Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。macOS 优先，Windows 仅接受原生 `.exe`，未实测。实际可用性取决于客户端版本、授权范围和供应商条款。
+
+## 阅读与追问
+
+- **快速阅读**：前两页。**分析文献**：默认 PDF 全文。**审稿人模式**：检查数据划分、基线、消融、外部验证和结论边界。AI 评价仍需核实。
+- **智能追问**：从对话模式菜单选择。在当前论文文本中检索与问题相关的片段，并补充同一来源的上轮引文。普通「对话模式」只带近期对话，不自动重发 PDF。最近四份全文索引可在内存复用，附件大小或修改时间改变后重读。
+- **阅读范围**：「已取字 20/20 页」并不保证图表、公式与扫描图像准确。长文分析和审稿超过字符上限时先确认调用次数，分段阅读后汇总。其他命令可能显示「材料节选」。模型上下文按 token 限制，并非字符数。扫描件请先 OCR。
+- **检索与比较**：AskPDF 支持本地关键词检索。配置兼容的向量模型后会发送问题和至多 32 个候选文本片段进行排序。AskZotero 检索当前分类的条目摘要。多选文献可创建文献矩阵、综述和建议标签。
+- **公式与图表**：回答区用本地 KaTeX 和 MathML 渲染公式，无法解析时保留源码。图表解读需要支持图片的 API。生成时向上滚动可暂停自动跟随。
+
+## 引用与笔记
+
+点击「第 5 页 · 片段 2」定位原文。`[1:5#2]` 中的 1 是本次材料编号，5 是从封面起算的 PDF 页序，2 是该页文本片段编号，不是印刷页码或论文的文末参考文献编号。跨页标识可分别点击。只在文字层唯一匹配时临时高亮，找不到唯一原句时显示页级预览。**匹配仅验证文字位置，不验证推论。** 出处栏可复制、重新定位或单独翻译原文，翻译会先确认。
+
+回答顶部可查看本次提示词、保存为笔记或插入当前可编辑笔记。插入可能替换选文。来自单篇文献的结果保存为子笔记，多篇材料保存为个人库独立笔记。可保存整段对话、导出 Markdown 或从文献鸟瞰导出 `.canvas`。AI 标注需打开对应 PDF 并确认，不直接修改源 PDF。设置 → 提示词提供精读笔记、方法复现、创新点分析、实验设计、综述矩阵和研究构想六种模板。
+
+## 数据、费用与许可
+
+调用由所选接口、代理或客户端完成，可能发送论文全文、选段、笔记、截图及近期问答。请只处理有权发送的资料，注意学校或机构的数据规定。手动网页中转使用剪贴板。更新检查访问 GitHub，不需要论文或密钥。
+
+API Key 默认仅驻留内存，勾选记住后使用 Zotero 登录管理器。本机历史记录默认以明文保存到当前配置目录的 `paper-lens-history.json`，包括问答、提示词、来源和被引用的片段。可关闭并清除历史；卸载前需分别清除记住的密钥。移除插件不删除已写入 Zotero 的笔记、标注或标签。
+
+插件本身全部功能免费。第三方账号、模型和网络服务可能收费。本仓库源码公开供检查，目前未为原创代码授予开源再分发许可。第三方依赖遵循其原许可，见 [NOTICE.txt](NOTICE.txt)。本项目独立开发，与所列供应商无隶属关系。
+
+## 构建与发布
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run build
+```
+
+使用 Node.js 22。输出 `paper-lens.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件、`static/manifest.json` 和设置页版本，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
+
+在 macOS 的 Zotero 10.0.11 隔离配置中使用自制 20 页 PDF、模拟 API 和 CLI 测试替身验收了取字、引用、笔记、公式、智能追问和进程通信；已检测三个本地 CLI 程序路径。未使用真实用户账号自动发送付费请求。报告问题时请移除密钥、论文正文和个人信息。

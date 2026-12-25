@@ -1,0 +1,602 @@
+import {
+  defaults,
+  endpoint,
+  matchQuote,
+  pack,
+  parseRange,
+  semanticRank,
+  upgradeCommands,
+  withNewCommands,
+  fullAnalysisParts,
+} from './core.js';
+import { escapeHTML, noteHTML, noteBody } from './notes.js';
+import { indexedPages, indexSent, givenSource } from './citations.js';
+const pref = 'paperLens.settings',
+  keys = new Map();
+export const uid = () => Zotero.Utilities.generateObjectKey() + Date.now().toString(36);
+export function config() {
+  const saved = JSON.parse(Zotero.Prefs.get(pref) || '{}');
+  const c = { ...defaults(), ...saved };
+  c.commands = withNewCommands(upgradeCommands(c.commands, saved.analysisScopeVersion));
+  return c;
+}
+export function saveConfig(c) {
+  Zotero.Prefs.set(pref, JSON.stringify(c));
+}
+export const active = (c) => c.profiles.find((p) => p.id === c.active) || c.profiles[0];
+function realm(p) {
+  return 'Paper Lens ' + p.id + ' ' + endpoint(p.url);
+}
+function saved(p) {
+  return Services.logins.findLogins('chrome://paperlens', null, realm(p))[0];
+}
+export function secret(p) {
+  if (!p.url) return '';
+  return keys.get(realm(p)) || (p.remember ? saved(p)?.password : '') || '';
+}
+export async function storeKey(p, key) {
+  const id = realm(p);
+  keys.delete(id);
+  if (p.remember) {
+    const old = saved(p);
+    if (old) Services.logins.removeLogin(old);
+    if (key) {
+      const login = Components.classes['@mozilla.org/login-manager/loginInfo;1'].createInstance(
+        Components.interfaces.nsILoginInfo,
+      );
+      login.init('chrome://paperlens', null, id, p.id, key, '', '');
+      await Services.logins.addLoginAsync(login);
+    }
+  } else if (key) keys.set(id, key);
+}
+export function forget(p) {
+  if (!p.url) return;
+  keys.delete(realm(p));
+  if (p.remember) {
+    const entry = saved(p);
+    if (entry) Services.logins.removeLogin(entry);
+  }
+}
+let data = [],
+  writes = Promise.resolve();
+const path = () => PathUtils.join(Zotero.Profile.dir, 'paper-lens-history.json');
+export async function loadHistory() {
+  if (await IOUtils.exists(path())) {
+    const a = await IOUtils.readJSON(path());
+    if (Array.isArray(a)) data = a;
+  }
+}
+export const history = () => data;
+export function put(row, remove = false) {
+  data = data.filter((d) => d.id !== row.id);
+  if (!remove && row.messages.length) data.unshift({ ...row, updated: Date.now() });
+  writes = writes
+    .catch(() => {})
+    .then(async () => {
+      if (!config().saveHistory) {
+        await IOUtils.remove(path(), { ignoreAbsent: true });
+        return;
+      }
+      await IOUtils.writeJSON(path(), data, { tmpPath: path() + '.tmp' });
+    });
+  return writes;
+}
+export function flush() {
+  return writes;
+}
+export async function clearHistory() {
+  data = [];
+  await put({ id: '' }, true);
+}
+const titleOf = (item) =>
+  item?.isNote() ? item.getNoteTitle() : item?.getField('title') || '未命名文献';
+const parentOf = (item) => (item?.isRegularItem() ? item : item?.parentItem);
+const refOf = (item) => ({
+  library: item.libraryID,
+  key: item.key,
+  title: titleOf(parentOf(item) || item),
+  note: item.isNote() ? item.key : null,
+});
+const lookup = (ref) => Zotero.Items.getByLibraryAndKey(ref.library, ref.key);
+function itemOf(ref) {
+  const item = lookup(ref);
+  if (!item || item.deleted) throw Error('原条目不存在或已移到回收站。');
+  return item;
+}
+export function editor(win) {
+  return [...win.document.querySelectorAll('note-editor')].find(
+    (el) =>
+      el.getBoundingClientRect().width &&
+      el.getBoundingClientRect().height &&
+      el._editorInstance?._item?.id,
+  )?._editorInstance;
+}
+export function current(win) {
+  const tabs = win.Zotero_Tabs,
+    reader = tabs
+      ? Zotero.Reader.getByTabID(tabs.selectedID)
+      : Zotero.Reader._readers.find((r) => r._window === win);
+  const lib = !tabs || tabs.selectedType === 'library' || tabs.selectedID === 'zotero-pane';
+  const editing = editor(win);
+  let selected = reader
+    ? [Zotero.Items.get(reader.itemID)]
+    : lib
+      ? win.ZoteroPane?.getSelectedItems() || []
+      : [];
+  if (!reader && editing && (!tabs || !lib || !selected.length)) selected = [editing._item];
+  const refs = selected.filter(Boolean).map(refOf),
+    title = refs.length > 1 ? `已选 ${refs.length} 篇文献` : refs[0]?.title || '新对话';
+  const key =
+    refs
+      .map((r) => r.library + '_' + r.key)
+      .sort()
+      .join(',') || 'blank';
+  return { win, reader, refs, title, key, editing };
+}
+function info(item) {
+  const paper = parentOf(item) || item;
+  return [
+    titleOf(paper),
+    paper.getField('firstCreator'),
+    paper.getField('date'),
+    paper.getField('publicationTitle'),
+    paper.getField('DOI'),
+    paper.getField('abstractNote'),
+    paper
+      .getTags()
+      .map((t) => t.tag)
+      .join(', '),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+function pdfView(reader) {
+  return reader?._internalReader?._primaryView;
+}
+function appOf(reader) {
+  return pdfView(reader)?._iframeWindow?.PDFViewerApplication;
+}
+export function pageNow(reader) {
+  return appOf(reader)?.pdfViewer?.currentPageNumber || 1;
+}
+async function pdfFor(item) {
+  if (item.isPDFAttachment()) return item;
+  const paper = parentOf(item);
+  if (!paper?.isRegularItem()) return null;
+  const best = await paper.getBestAttachment();
+  if (best?.isPDFAttachment()) return best;
+  return paper
+    .getAttachments()
+    .map((id) => Zotero.Items.get(id))
+    .find((a) => a.isPDFAttachment());
+}
+function liveReader(id) {
+  return Zotero.Reader._readers.find((r) => r.itemID === id && appOf(r)?.pdfDocument);
+}
+// Zotero 10 reader page proxies don't expose PDF.js getTextContent().
+// Extract through the worker, then filter locally before constructing a model request.
+const indexCache = new Map();
+export function clearIndex() {
+  indexCache.clear();
+}
+async function fullPages(attachment, signal, stats) {
+  const path = await attachment.getFilePathAsync();
+  if (!path) return pdfPages(attachment, null, signal, stats);
+  const file = await IOUtils.stat(path),
+    stamp = [path, file.size, file.lastModified].join(':');
+  let record = indexCache.get(attachment.id);
+  if (!record || record.stamp !== stamp) {
+    const counts = { total: 0, read: 0, unknown: false };
+    const pages = await pdfPages(attachment, null, signal, counts);
+    record = {
+      stamp,
+      counts,
+      pages,
+      index: indexedPages(pages.filter((p) => p.text).map((p) => ({ ...p, i: 1 }))),
+    };
+    if (file.size <= 80000000) {
+      if (indexCache.size >= 4) indexCache.delete(indexCache.keys().next().value);
+      indexCache.set(attachment.id, record);
+    }
+  }
+  stats.total += record.counts.total;
+  stats.read += record.counts.read;
+  stats.unknown ||= record.counts.unknown;
+  return record.index;
+}
+export async function pdfPages(attachment, nums, signal, stats) {
+  if (signal.aborted) throw Error('已停止');
+  const max = nums ? Math.max(...nums) : null;
+  let result;
+  try {
+    result = await Zotero.PDFWorker.getFullText(attachment.id, max, true);
+  } catch {
+    if (!nums) throw Error('无法读取 PDF，请检查附件是否已下载或受密码保护。');
+  }
+  if (signal.aborted) throw Error('已停止');
+  const pages = (result?.text || '').split('\f').map((text, i) => ({ n: i + 1, text: text.trim() }));
+  const boundariesMissing = Number(result?.extractedPages) > pages.length;
+  if (stats && !nums) {
+    stats.total += Number(result?.totalPages) || Number(result?.extractedPages) || pages.length;
+    if (boundariesMissing) stats.unknown = true;
+    else stats.read += pages.filter((p) => p.text).length;
+  }
+  if (!nums) return boundariesMissing ? [{ text: result.text.trim(), n: null }] : pages;
+  const wanted = boundariesMissing ? [] : pages.filter((p) => nums.includes(p.n));
+  if (wanted.some((p) => p.text)) return wanted;
+  const reader = liveReader(attachment.id),
+    doc = appOf(reader)?.pdfDocument;
+  if (!doc?.getPageData) {
+    if (boundariesMissing || !result) throw Error('当前无法按页取字，请打开 PDF 后重试。');
+    return wanted;
+  }
+  const fallback = [];
+  for (const n of nums) {
+    if (signal.aborted) throw Error('已停止');
+    if (n > doc.numPages) continue;
+    try {
+      const page = await doc.getPageData(
+        Components.utils.cloneInto({ pageIndex: n - 1 }, pdfView(reader)._iframeWindow),
+      );
+      const text = Array.from(page.chars || [], (c) =>
+        c.ignorable ? '' : (c.c || '') + (c.lineBreakAfter ? '\n' : c.spaceAfter ? ' ' : ''),
+      )
+        .join('')
+        .trim();
+      fallback.push({ n, text });
+    } catch {
+      throw Error(`无法读取第 ${n} 页，请检查 PDF 是否有文字层。`);
+    }
+  }
+  return fallback;
+}
+function noteText(note) {
+  return (
+    Zotero.Utilities.Internal?.extractTextFromHTML?.(note.getNote()) ||
+    new DOMParser().parseFromString(note.getNote(), 'text/html').body.textContent
+  );
+}
+export function selectedNoteText(ed) {
+  return ed?._iframeWindow?.getSelection()?.toString()?.trim() || '';
+}
+export async function collect(
+  ctx,
+  mode,
+  question,
+  cfg,
+  selection,
+  pagesInput,
+  signal,
+  fullAnalysis = false,
+) {
+  const stats = { read: 0, total: 0, unknown: false };
+  let refs = ctx.refs.map((r) => ({ ...r })),
+    pages = [],
+    image,
+    missing = [];
+  if (mode === 'chat') return { refs, text: '' };
+  if (mode === 'collection') {
+    const c = ctx.win.ZoteroPane?.getSelectedCollection();
+    if (!c) throw Error('请先在文献库中选择一个分类。');
+    refs = c
+      .getChildItems()
+      .filter((x) => x.isRegularItem())
+      .map(refOf);
+    if (refs.length > 500) throw Error('分类超过 500 篇，请选择更小的分类。');
+  }
+  if (mode === 'note') {
+    const ed = ctx.editing,
+      notes = ed ? [ed._item] : refs.map(itemOf).filter((i) => i.isNote());
+    if (!notes.length) throw Error('请打开笔记或选中一条笔记。');
+    refs = notes.map(refOf);
+    pages = notes.map((n, j) => ({ i: j + 1, text: selectedNoteText(ed) || noteText(n) }));
+  } else if (mode === 'selection') {
+    if (!selection?.text || selection.id !== ctx.reader?.itemID)
+      throw Error('请在 PDF 中选中文字，从选文菜单发起提问。');
+    pages.push({
+      i: 1,
+      n: selection.position?.pageIndex + 1,
+      text: selection.text,
+      selectionOffset: Number(selection.sortIndex?.split('|')[1]) || 0,
+    });
+    refs[0].pdf = refs[0].key;
+  } else if (mode === 'image') {
+    const n = pageNow(ctx.reader),
+      app = appOf(ctx.reader);
+    const canvas = app?.pdfViewer?.getPageView(n - 1)?.canvas;
+    if (!canvas?.width) throw Error('请在阅读器中打开 PDF，等待当前页加载完成。');
+    const tmp = ctx.win.document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
+    const scale = Math.min(1, 1800 / Math.max(canvas.width, canvas.height));
+    tmp.width = canvas.width * scale;
+    tmp.height = canvas.height * scale;
+    tmp.getContext('2d').drawImage(canvas, 0, 0, tmp.width, tmp.height);
+    image = tmp.toDataURL('image/jpeg', 0.86);
+    pages.push({ i: 1, n, text: '随附本页截图' });
+    refs[0].pdf = refs[0].key;
+  } else {
+    if (!refs.length) throw Error('请先选择文献或打开 PDF。');
+    const nums =
+      mode === 'first'
+        ? [1, 2]
+        : mode === 'page'
+          ? [pageNow(ctx.reader)]
+          : mode === 'range'
+            ? parseRange(pagesInput)
+            : null;
+    if (mode === 'page' && !ctx.reader) throw Error('请先打开要阅读的 PDF。');
+    if (!['collection', 'items'].includes(mode) && refs.length > 24)
+      throw Error('一次最多读取 24 篇 PDF。');
+    for (const [j, r] of refs.entries()) {
+      if (signal.aborted) throw Error('已停止');
+      const i = j + 1,
+        item = itemOf(r);
+      if (mode === 'items' || mode === 'collection') {
+        pages.push({ i, text: info(item) });
+        continue;
+      }
+      const pdf = await pdfFor(item);
+      if (!pdf) {
+        missing.push(i);
+        continue;
+      }
+      r.pdf = pdf.key;
+      if (mode === 'annotations') {
+        for (const a of pdf.getAnnotations()) {
+          let n = JSON.parse(a.annotationPosition).pageIndex + 1;
+          pages.push({
+            i,
+            n,
+            text: [a.annotationText, a.annotationComment].filter(Boolean).join(' · '),
+          });
+        }
+      } else {
+        const priorTotal = stats.total;
+        const parts = (
+          nums ? await pdfPages(pdf, nums, signal, stats) : await fullPages(pdf, signal, stats)
+        ).filter((x) => x.text);
+        if (!nums && stats.total > priorTotal) r.totalPages = stats.total - priorTotal;
+        if (!parts.length) {
+          missing.push(i);
+          continue;
+        }
+        pages.push(...parts.map((p) => ({ ...p, i })));
+      }
+    }
+  }
+  if (!pages.some((p) => p.text.trim()))
+    throw Error(
+      mode === 'annotations'
+        ? '未找到文字标注或评论。'
+        : '没读到文字，请检查页码、附件下载状态或 OCR 文本层。',
+    );
+  const anchorText = ['full', 'first', 'page', 'range', 'selection', 'search'].includes(mode);
+  if (anchorText) pages = indexedPages(pages);
+  if (fullAnalysis && mode === 'full') {
+    const header = refs.map((r, i) => `文献 ${i + 1}：${r.title.slice(0, 200)}`).join('\n') + '\n';
+    const budget = cfg.budget - header.length;
+    if (budget < 500) throw Error('文献数量过多，请提高材料字符上限或减少所选文献。');
+    const parts = fullAnalysisParts(pages, budget).map((text) => header + text);
+    indexSent(refs, pages);
+    const incomplete = !!missing.length || (!stats.unknown && stats.read < stats.total);
+    return {
+      refs,
+      missing,
+      incomplete,
+      text: parts.length === 1 ? parts[0] : '',
+      parts: parts.length > 1 ? parts : null,
+      coverage: stats.unknown ? '页码无法区分' : `已取字 ${stats.read}/${stats.total} 页`,
+    };
+  }
+  const p = active(cfg),
+    useVector = mode === 'search' && p.embedding?.trim();
+  if (useVector) pages = await semanticRank(pages, question, p, secret(p), signal);
+  const sent = [];
+  const result = pack(
+    pages,
+    cfg.budget,
+    question,
+    !useVector && (mode === 'search' || mode === 'collection'),
+    sent,
+  );
+  if (anchorText) indexSent(refs, sent);
+  if (useVector) result.shortened = true;
+  const included = new Set(sent.map((p) => p.i));
+  if (mode !== 'selection' && mode !== 'note')
+    result.text =
+      refs
+        .map((r, j) => (included.has(j + 1) ? `文献 ${j + 1}：${r.title}` : ''))
+        .filter(Boolean)
+        .join('\n') +
+      '\n' +
+      result.text;
+  return { ...result, refs, image, missing, selection: mode === 'selection' ? selection : null };
+}
+export async function locateCitation(ref, hit, active = () => true) {
+  const pdf = ref.pdf
+    ? Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf)
+    : await pdfFor(itemOf(ref));
+  if (!pdf?.isPDFAttachment() || pdf.deleted) throw Error('找不到这条引用对应的 PDF 附件。');
+  if (!active()) return;
+  let reader = liveReader(pdf.id);
+  if (!reader) {
+    reader = await Zotero.Reader.open(pdf.id);
+    for (let i = 0; !reader && i < 40 && active(); i++) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      reader = liveReader(pdf.id);
+    }
+  }
+  if (!reader) throw Error('阅读器尚未就绪，请稍后重试。');
+  await reader._initPromise;
+  const doc = appOf(reader)?.pdfDocument,
+    n = hit.page;
+  if (!doc) throw Error('无法打开引用的 PDF。');
+  if (!Number.isInteger(n) || n < 1 || n > doc.numPages)
+    throw Error(`页码无效：这份 PDF 共 ${doc.numPages} 页。`);
+  const pageIndex = n - 1,
+    quote = givenSource(ref, hit);
+  let found,
+    excerpt = '',
+    printed = '';
+  try {
+    const page = await doc.getPageData(
+      Components.utils.cloneInto({ pageIndex }, pdfView(reader)._iframeWindow),
+    );
+    if (quote) found = matchQuote(page.chars, quote, pageIndex, page.viewBox);
+    if (!found)
+      excerpt = Array.from(page.chars, (c) =>
+        c.ignorable
+          ? ''
+          : (c.c || '') + (c.paragraphBreakAfter ? '\n' : c.lineBreakAfter || c.spaceAfter ? ' ' : ''),
+      )
+        .join('')
+        .trim();
+    printed = String(pdfView(reader)?._getPageLabel?.(pageIndex, true) || '');
+  } catch {
+    /* Page-level navigation is still available without character coordinates. */
+  }
+  if (!active()) return;
+  if (reader.tabID) reader._window.Zotero_Tabs.select(reader.tabID);
+  reader._window.focus();
+  await reader.navigate(found ? { position: found.position } : { pageIndex });
+  if (!found && !excerpt) {
+    try {
+      excerpt = (await pdfPages(pdf, [n], {}))[0]?.text || '';
+    } catch {}
+  }
+  return {
+    matched: !!found,
+    text: found?.text || excerpt,
+    printed: printed !== String(n) ? printed : '',
+  };
+}
+export async function go(ref, page) {
+  if (page) return locateCitation(ref, { page });
+  const win = Zotero.getMainWindow();
+  win.focus();
+  win.Zotero_Tabs.select('zotero-pane');
+  return win.ZoteroPane.selectItem(itemOf(ref).id);
+}
+function linksFor(m) {
+  return (m.refs || []).map((r) => {
+    if (!r.pdf) return '';
+    const lib = Zotero.Libraries.get(r.library);
+    const dir =
+      lib?.libraryType === 'group'
+        ? `groups/${lib.groupID}`
+        : r.library === Zotero.Libraries.userLibraryID
+          ? 'library'
+          : '';
+    return dir ? `zotero://open-pdf/${dir}/items/${r.pdf}` : '';
+  });
+}
+export function openSavedNote(ref) {
+  const note = itemOf(ref);
+  if (!note.isNote()) throw Error('原笔记不存在。');
+  return Zotero.Notes.open(note.id, undefined, { openInWindow: true });
+}
+export async function saveNote(win, m, insert = false) {
+  if (insert) {
+    const html = noteHTML(m.text, linksFor(m), m.refs);
+    const ed = editor(win);
+    if (!ed || ed._readOnly || !ed._item.isEditable()) throw Error('请先打开一条可编辑的笔记。');
+    if (!win.confirm('将回答插入「' + titleOf(ed._item) + '」当前光标处？选中的文字可能会被替换。'))
+      return false;
+    if (editor(win) !== ed) throw Error('笔记已切换，请重试。');
+    ed._postMessage({ action: 'insertHTML', pos: null, html });
+    return true;
+  }
+  const answers = Array.isArray(m) ? m : [m];
+  if (!answers.length) return false;
+  const parents = answers.map((a) => (a.refs?.length === 1 ? parentOf(itemOf(a.refs[0])) : null));
+  const parent = parents[0] && parents.every((x) => x?.id === parents[0].id) ? parents[0] : null;
+  const title = Array.isArray(m) ? '对话记录' : m.commandName || '问答';
+  const heading = `<h1>${escapeHTML(title)} · ${escapeHTML(parent ? titleOf(parent) : answers[0].refs?.[0]?.title || 'Paper Lens')}</h1>`;
+  const html = heading + answers.map((a) => noteBody(a, linksFor(a), Array.isArray(m))).join('');
+  if (
+    !win.confirm(
+      `${title} · ${answers.length} 条回答\n` +
+        (parent ? '在「' + titleOf(parent) + '」下新建子笔记？' : '在个人文献库新建独立笔记？'),
+    )
+  )
+    return false;
+  if (parent && !parent.isEditable()) throw Error('条目为只读。');
+  const n = new Zotero.Item('note');
+  n.libraryID = parent?.libraryID || Zotero.Libraries.userLibraryID;
+  if (parent) n.parentID = parent.id;
+  n.setNote(html);
+  await n.saveTx();
+  return { library: n.libraryID, key: n.key };
+}
+export const colors = {
+  背景: '#2ea8e5',
+  方法: '#a28ae5',
+  结果: '#5fb236',
+  局限: '#ff6666',
+  结论: '#f19837',
+  重点: '#ffd400',
+};
+export async function highlight(win, ref, suggestion, color, selection) {
+  const pdf = Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf);
+  if (!pdf || pdf.deleted || !pdf.isEditable()) throw Error('附件不可写。');
+  const n = suggestion.page,
+    reader = liveReader(pdf.id);
+  let found;
+  if (selection && selection.id === pdf.id && selection.position?.rects && selection.sortIndex) {
+    found = { text: selection.text, position: selection.position, sortIndex: selection.sortIndex };
+  } else {
+    if (!reader) throw Error('请先点击页码打开原 PDF，加载完成后再写入。');
+    const doc = appOf(reader).pdfDocument;
+    if (n > doc.numPages) throw Error('引用页码超出原文。');
+    const args = Components.utils.cloneInto({ pageIndex: n - 1 }, pdfView(reader)._iframeWindow);
+    const page = await doc.getPageData(args);
+    found = matchQuote(page.chars, suggestion.quote, n - 1, page.viewBox);
+  }
+  if (!found) throw Error('本页未找到唯一匹配的原句，未写入。');
+  if (
+    pdf
+      .getAnnotations()
+      .some((a) => a.annotationSortIndex === found.sortIndex && a.annotationText === found.text)
+  )
+    throw Error('相同位置已有此标注。');
+  if (
+    !win.confirm(
+      `在「${ref.title}」第 ${n} 页添加高亮和评论？\n\n${found.text.slice(0, 280)}\n\n${suggestion.comment.slice(0, 240)}`,
+    )
+  )
+    return false;
+  await Zotero.Annotations.saveFromJSON(pdf, {
+    ...found,
+    key: Zotero.Utilities.generateObjectKey(),
+    type: 'highlight',
+    color,
+    comment: escapeHTML(suggestion.comment),
+    pageLabel: String(selection?.pageLabel || pdfView(reader)?._getPageLabel?.(n - 1, true) || n),
+    tags: [],
+  });
+  return true;
+}
+export async function addTags(win, ref, tags) {
+  const paper = parentOf(itemOf(ref));
+  if (!paper?.isEditable()) throw Error('需要可编辑的文献条目。');
+  if (!win.confirm(`给「${ref.title}」添加标签：${tags.join('、')}？`)) return false;
+  for (const tag of tags) paper.addTag(tag);
+  await paper.saveTx();
+  return true;
+}
+export function copy(text) {
+  Components.classes['@mozilla.org/widget/clipboardhelper;1']
+    .getService(Components.interfaces.nsIClipboardHelper)
+    .copyString(text);
+}
+export async function exportText(win, title, text, ext = 'md') {
+  const fp = Components.classes['@mozilla.org/filepicker;1'].createInstance(
+    Components.interfaces.nsIFilePicker,
+  );
+  fp.init(win.browsingContext, '导出 ' + ext, fp.modeSave);
+  fp.defaultString = title.replace(/[/\\:*?"<>|\n]/g, ' ').slice(0, 70) + '.' + ext;
+  fp.defaultExtension = ext;
+  const code = await new Promise((resolve) => fp.open(resolve));
+  if (code === fp.returnCancel) return false;
+  await IOUtils.writeUTF8(fp.file.path, text);
+  return true;
+}
