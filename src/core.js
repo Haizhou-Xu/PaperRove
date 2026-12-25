@@ -1,6 +1,9 @@
 import { marker } from './citations.js';
 import { localModelOptions, hasLocalCatalog, isCLI, localRequest } from './cli.js';
-import { apiSpec, responseText, wire } from './providers.js';
+import { apiSpec, wire } from './providers.js';
+import { readReply } from './reply.js';
+import { retrieve } from './retrieval.js';
+export { rank } from './retrieval.js';
 export const modes = {
   chat: '对话模式',
   follow: '智能追问',
@@ -300,43 +303,7 @@ export async function request(
     );
   if (kind === 'embeddings')
     return (await r.json()).data.sort((a, b) => a.index - b.index).map((v) => v.embedding);
-  let answer = '';
-  if (r.headers.get('content-type')?.includes('event-stream')) {
-    const reader = r.body.getReader(),
-      dec = new TextDecoder();
-    let buf = '',
-      done = false;
-    while (!done) {
-      const chunk = await reader.read();
-      buf += dec.decode(chunk.value, { stream: !chunk.done });
-      if (chunk.done) buf += '\n';
-      const lines = buf.split('\n');
-      buf = lines.pop();
-      for (let line of lines) {
-        if (!line.startsWith('data:')) continue;
-        const data = line.slice(5).trim();
-        if (data === '[DONE]') {
-          done = true;
-          break;
-        }
-        if (!data) continue;
-        const event = JSON.parse(data);
-        if (event.error) throw Error('模型服务中断了输出。');
-        answer += responseText(protocol, event, true);
-        if (!answer && event.type === 'response.completed' && event.response)
-          answer = responseText('responses', event.response);
-      }
-      if (answer) update(answer);
-      if (chunk.done) break;
-    }
-    if (done) await reader.cancel().catch(() => {});
-  } else {
-    const data = await r.json();
-    answer = responseText(protocol, data);
-  }
-  if (typeof answer !== 'string' || !answer.trim())
-    throw Error('模型没有返回正文，请核对接口格式或关闭流式输出。');
-  return answer.trim();
+  return readReply(r, protocol, update, signal);
 }
 export function parseRange(text) {
   const set = new Set();
@@ -351,35 +318,13 @@ export function parseRange(text) {
   }
   return [...set].sort((a, b) => a - b);
 }
-export function rank(pages, q) {
-  const terms = [...new Set(q.toLowerCase().match(/[a-z0-9]{2,}|[\u3400-\u9fff]{1,2}/g) || [])].slice(
-    0,
-    64,
-  );
-  const docs = pages.map((x) => ({ x, t: x.text.toLowerCase(), score: 0 }));
-  for (let term of terms) {
-    let count = 0;
-    const hits = docs.map((d) => {
-      const n = d.t.split(term).length - 1;
-      if (n) count++;
-      return n;
-    });
-    docs.forEach(
-      (d, i) =>
-        (d.score +=
-          (Math.log(1 + (docs.length - count + 0.5) / (count + 0.5)) * hits[i]) /
-          (hits[i] + 0.5 + d.t.length / 4000)),
-    );
-  }
-  return docs.sort((a, b) => b.score - a.score).map((d) => d.x);
-}
 export async function semanticRank(pages, q, profile, key, signal) {
   const chunks = pages.flatMap((p) => {
     const parts = [];
     for (let i = 0; i < p.text.length; i += 1050) parts.push({ ...p, text: p.text.slice(i, i + 1200) });
     return parts;
   });
-  const candidates = rank(chunks, q).slice(0, 32);
+  const candidates = retrieve(chunks, q, 32).pages;
   const vectors = [];
   const inputs = [q.slice(0, 1200), ...candidates.map((x) => x.text)];
   for (let offset = 0; offset < inputs.length; offset += 8) {
@@ -414,11 +359,13 @@ export async function semanticRank(pages, q, profile, key, signal) {
 export function pack(pages, budget, question, search = false, sent = []) {
   const describe = (p) => `${marker(p)} ${p.text}`;
   let text = '',
-    shortened = false;
+    shortened = false,
+    noMatch = false;
   if (search) {
-    const ranked = rank(pages, question);
-    pages = ranked.slice(0, 12);
-    shortened = ranked.length > 12;
+    const ranked = retrieve(pages, question, 12);
+    shortened = pages.length > ranked.pages.length;
+    noMatch = !ranked.matched;
+    pages = ranked.pages;
   }
   const total = pages.reduce((n, p) => n + describe(p).length + 2, 0);
   if (!search && total > budget) {
@@ -448,7 +395,13 @@ export function pack(pages, budget, question, search = false, sent = []) {
     text += line;
     if (text.length >= budget) break;
   }
-  return { text: text.trim(), shortened };
+  return {
+    text: text.trim(),
+    shortened,
+    ...(noMatch
+      ? { noMatch: true, coverage: shortened ? '关键词未命中，已分散取样' : '关键词未命中' }
+      : {}),
+  };
 }
 // Keep each page marker with its text, including when a long page spans two model requests.
 export function fullAnalysisParts(pages, budget) {
@@ -482,7 +435,13 @@ export async function summarizeParts(parts, budget, task, ask, signal) {
   for (const [i, text] of parts.entries()) {
     if (signal.aborted) throw Error('已停止');
     const prompt = `请为以下最终任务整理第 ${i + 1}/${parts.length} 段的证据，不要撰写最终答案。保留研究设计、关键数值、限制及对应的完整 [文献号:页码#片段号]，不要编造。不超过 ${Math.min(1800, Math.floor(limit * 0.75))} 字。\n最终任务：${task}`;
-    const note = await ask(text, prompt, i);
+    let note;
+    try {
+      note = await ask(text, prompt, i);
+    } catch (error) {
+      if (signal.aborted) throw error;
+      throw Error(`全文分析第 ${i + 1}/${parts.length} 段失败：${error.message}`);
+    }
     if (note.length > limit) shortened = true;
     notes.push(note.slice(0, limit));
   }
@@ -500,6 +459,8 @@ export function makeMessages(cfg, history, task, materials) {
       ? '以下是对各段原文分别提取的阅读笔记，请综合作答并注明依据为分段笔记，不要添加笔记中没有的证据。'
       : '') +
     (materials.incomplete ? '部分页面或附件没有可用文字，不得宣称覆盖了所有页面。' : '') +
+    (materials.unread ? `未取到文字：${materials.unread}。请注明缺页，不要推断或引用这些页面。` : '') +
+    (materials.noMatch ? '本次关键词未命中。若缺乏证据，请明确说明并建议使用全文或指定页码。' : '') +
     (shortened ? '材料仅包含节选，说明覆盖范围，不能声称已通读全文。' : '');
   const prior = history
     .filter((m) => !m.error)

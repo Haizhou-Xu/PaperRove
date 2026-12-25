@@ -348,6 +348,22 @@ main {
   width: 34px;
   border-width: 4px;
 }
+.interrupted {
+  border-left: 3px solid light-dark(#bc7928, #e2ae66);
+  padding: 10px 14px;
+  background: var(--soft);
+}
+.interrupted small {
+  display: block;
+  color: var(--sub);
+  line-height: 1.5;
+}
+.interrupted .partial-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 13em;
+  margin-block: 10px;
+}
 article,
 .generating {
   padding: 10px 12px 14px;

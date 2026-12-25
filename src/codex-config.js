@@ -16,7 +16,8 @@ export function codexRoute(text, hasEnv = () => false) {
   const entry = Object.hasOwn(c.model_providers || {}, provider) ? c.model_providers[provider] : null;
   const base = entry?.base_url ?? (provider === 'openai' ? c.openai_base_url : undefined);
   let host = '',
-    origin = '';
+    origin = '',
+    path = '';
   if (base !== undefined) {
     try {
       const url = new URL(base);
@@ -33,6 +34,7 @@ export function codexRoute(text, hasEnv = () => false) {
         throw Error();
       host = url.host;
       origin = url.origin;
+      path = url.pathname;
     } catch {
       throw Error('Codex 服务地址无效。请使用 HTTPS 或本机 HTTP，不要在地址中嵌入凭据。');
     }
@@ -51,6 +53,7 @@ export function codexRoute(text, hasEnv = () => false) {
     custom,
     host,
     origin,
+    path,
     model,
     servers,
     envKey: key,
@@ -82,16 +85,35 @@ export function configuredCatalog(route, data) {
   }
 }
 
-// Only persist the catalog fields, never config paths, credential names or service URLs.
+// Bind queried catalogs to a route without storing its URL in preferences.
+const scopes = new Map();
+export function routeTarget(route, executable) {
+  return JSON.stringify([executable, route.provider, route.origin, route.path, route.envKey]);
+}
+function catalogScope(route, profile) {
+  const key = routeTarget(route, profile.executable || '');
+  if (!scopes.has(key)) scopes.set(key, crypto.randomUUID());
+  return scopes.get(key);
+}
+export function rpcCatalog(profile, route, catalog) {
+  return { ...catalog, localCatalog: false, catalogScope: catalogScope(route, profile) };
+}
+
 export function withCodexInfo(p, info) {
   if (p.provider !== 'codex' || !info) return p;
   const { route, catalog, fromFile } = info;
-  if (fromFile) return { ...p, ...catalog, localCatalog: true };
+  if (fromFile) return { ...p, ...catalog, localCatalog: true, catalogScope: '' };
   const id = catalog?.defaultModel;
-  if (p.localCatalog || (route.custom && (p.defaultModel || '') !== (id || '')))
+  const scope = catalogScope(route, p);
+  if (
+    p.localCatalog ||
+    p.catalogScope !== scope ||
+    (route.custom && (p.defaultModel || '') !== (id || ''))
+  )
     return {
       ...p,
       localCatalog: false,
+      catalogScope: scope,
       models: id ? [id] : [],
       defaultModel: id || '',
       modelLabels: {},

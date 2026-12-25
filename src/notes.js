@@ -20,11 +20,12 @@ export function noteHTML(text, links = [], refs = []) {
         if (hit.page > refs[hit.doc - 1]?.totalPages)
           return `〔${citationLabel(hit, true)} · 页码无效〕`;
         const quote = givenSource(refs[hit.doc - 1], hit);
+        const id = `${hit.doc}:${hit.page}#${hit.fragment}`;
         const label = citationLabel(quote ? hit : { ...hit, fragment: null }, links.length > 1);
         if (!url || !/^zotero:\/\/open-pdf\/(library|groups\/\d+)\/items\/[A-Z0-9]{8}$/.test(url))
           return `〔${citationLabel(hit, true)} · 未定位〕`;
         const link = `<a href="${url}?page=${hit.page}">${label}</a>`;
-        if (quote) quotes.set(link, quote);
+        if (quote) quotes.set(id, { link, quote });
         return `〔${link}〕`;
       })
       .join('');
@@ -78,8 +79,8 @@ export function noteHTML(text, links = [], refs = []) {
     return (
       body +
       '<h3>引用原文</h3>' +
-      [...quotes]
-        .map(([link, quote]) => `<p>${link}</p><blockquote><p>${escapeHTML(quote)}</p></blockquote>`)
+      [...quotes.values()]
+        .map(({ link, quote }) => `<p>${link}</p><blockquote><p>${escapeHTML(quote)}</p></blockquote>`)
         .join('')
     );
   } catch {

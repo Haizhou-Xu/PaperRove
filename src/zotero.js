@@ -21,7 +21,12 @@ export function config() {
   return c;
 }
 export function saveConfig(c) {
+  const changed = config().saveHistory !== c.saveHistory;
   Zotero.Prefs.set(pref, JSON.stringify(c));
+  if (changed) {
+    data = [];
+    for (const reset of historyResets) reset();
+  }
 }
 export const active = (c) => c.profiles.find((p) => p.id === c.active) || c.profiles[0];
 function realm(p) {
@@ -59,25 +64,34 @@ export function forget(p) {
 }
 let data = [],
   writes = Promise.resolve();
+const historyResets = new Set();
+export function onHistoryReset(reset) {
+  historyResets.add(reset);
+  return () => historyResets.delete(reset);
+}
 const path = () => PathUtils.join(Zotero.Profile.dir, 'paper-lens-history.json');
 export async function loadHistory() {
+  if (!config().saveHistory) return clearHistory();
   if (await IOUtils.exists(path())) {
     const a = await IOUtils.readJSON(path());
-    if (Array.isArray(a)) data = a;
+    if (Array.isArray(a) && config().saveHistory) data = a;
   }
 }
 export const history = () => data;
 export function put(row, remove = false) {
-  data = data.filter((d) => d.id !== row.id);
-  if (!remove && row.messages.length) data.unshift({ ...row, updated: Date.now() });
+  // Capture the decision at enqueue time. A later opt-in must never flush a private turn.
+  const enabled = config().saveHistory;
+  data = enabled ? data.filter((d) => d.id !== row.id) : [];
+  if (enabled && !remove && row.messages.length) data.unshift({ ...row, updated: Date.now() });
+  const snapshot = data;
   writes = writes
     .catch(() => {})
     .then(async () => {
-      if (!config().saveHistory) {
+      if (!enabled || !config().saveHistory) {
         await IOUtils.remove(path(), { ignoreAbsent: true });
         return;
       }
-      await IOUtils.writeJSON(path(), data, { tmpPath: path() + '.tmp' });
+      await IOUtils.writeJSON(path(), snapshot, { tmpPath: path() + '.tmp' });
     });
   return writes;
 }
@@ -171,7 +185,7 @@ async function pdfFor(item) {
     .find((a) => a.isPDFAttachment());
 }
 function liveReader(id) {
-  return Zotero.Reader._readers.find((r) => r.itemID === id && appOf(r)?.pdfDocument);
+  return Zotero.Reader?._readers?.find((r) => r.itemID === id && appOf(r)?.pdfDocument);
 }
 // Zotero 10 reader page proxies don't expose PDF.js getTextContent().
 // Extract through the worker, then filter locally before constructing a model request.
@@ -223,15 +237,16 @@ export async function pdfPages(attachment, nums, signal, stats) {
   }
   if (!nums) return boundariesMissing ? [{ text: result.text.trim(), n: null }] : pages;
   const wanted = boundariesMissing ? [] : pages.filter((p) => nums.includes(p.n));
-  if (wanted.some((p) => p.text)) return wanted;
+  const byPage = new Map(wanted.map((page) => [page.n, page]));
+  const gaps = nums.filter((n) => !byPage.get(n)?.text);
+  if (!gaps.length) return wanted;
   const reader = liveReader(attachment.id),
     doc = appOf(reader)?.pdfDocument;
   if (!doc?.getPageData) {
     if (boundariesMissing || !result) throw Error('当前无法按页取字，请打开 PDF 后重试。');
     return wanted;
   }
-  const fallback = [];
-  for (const n of nums) {
+  for (const n of gaps) {
     if (signal.aborted) throw Error('已停止');
     if (n > doc.numPages) continue;
     try {
@@ -243,12 +258,23 @@ export async function pdfPages(attachment, nums, signal, stats) {
       )
         .join('')
         .trim();
-      fallback.push({ n, text });
+      if (text) byPage.set(n, { n, text });
     } catch {
-      throw Error(`无法读取第 ${n} 页，请检查 PDF 是否有文字层。`);
+      // Leave this page in the missing list, but keep the rest of the requested range.
     }
   }
-  return fallback;
+  if (signal.aborted) throw Error('已停止');
+  return nums.map((n) => byPage.get(n)).filter(Boolean);
+}
+
+function pageRanges(pages) {
+  const ranges = [];
+  for (const n of pages) {
+    const last = ranges.at(-1);
+    if (last && n === last[1] + 1) last[1] = n;
+    else ranges.push([n, n]);
+  }
+  return ranges.map(([a, b]) => (a === b ? a : `${a}–${b}`)).join('、');
 }
 function noteText(note) {
   return (
@@ -270,6 +296,7 @@ export async function collect(
   fullAnalysis = false,
 ) {
   const stats = { read: 0, total: 0, unknown: false };
+  const gaps = [];
   let refs = ctx.refs.map((r) => ({ ...r })),
     pages = [],
     image,
@@ -337,6 +364,7 @@ export async function collect(
       const pdf = await pdfFor(item);
       if (!pdf) {
         missing.push(i);
+        if (nums) stats.total += nums.length;
         continue;
       }
       r.pdf = pdf.key;
@@ -354,6 +382,14 @@ export async function collect(
         const parts = (
           nums ? await pdfPages(pdf, nums, signal, stats) : await fullPages(pdf, signal, stats)
         ).filter((x) => x.text);
+        if (nums) {
+          const read = new Set(parts.map((x) => x.n));
+          const absent = nums.filter((n) => !read.has(n));
+          stats.total += nums.length;
+          stats.read += read.size;
+          if (absent.length)
+            gaps.push(`${refs.length > 1 ? `文献 ${i} ` : ''}第 ${pageRanges(absent)} 页`);
+        }
         if (!nums && stats.total > priorTotal) r.totalPages = stats.total - priorTotal;
         if (!parts.length) {
           missing.push(i);
@@ -367,7 +403,9 @@ export async function collect(
     throw Error(
       mode === 'annotations'
         ? '未找到文字标注或评论。'
-        : '没读到文字，请检查页码、附件下载状态或 OCR 文本层。',
+        : gaps.length
+          ? `未取到文字：${gaps.join('；')}。请检查页码或 OCR 文本层。`
+          : '没读到文字，请检查页码、附件下载状态或 OCR 文本层。',
     );
   const anchorText = ['full', 'first', 'page', 'range', 'selection', 'search'].includes(mode);
   if (anchorText) pages = indexedPages(pages);
@@ -399,6 +437,14 @@ export async function collect(
     sent,
   );
   if (anchorText) indexSent(refs, sent);
+  if (['range', 'first', 'page'].includes(mode)) {
+    result.incomplete = gaps.length > 0 || missing.length > 0;
+    result.coverage = `已取字 ${stats.read}/${stats.total} 页`;
+    if (gaps.length) {
+      result.unread = gaps.join('；');
+      result.coverage += ` · 未取字：${result.unread}`;
+    }
+  }
   if (useVector) result.shortened = true;
   const included = new Set(sent.map((p) => p.i));
   if (mode !== 'selection' && mode !== 'note')

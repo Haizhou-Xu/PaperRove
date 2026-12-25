@@ -107,9 +107,7 @@ export function SourcePreview({ citation, close, act, win }) {
   return (
     <section class="source-preview" aria-label="引用出处">
       <div class="line">
-        <b>
-          PDF 第 {hit.page} 页{result?.matched ? ` · 片段 ${hit.fragment}` : ''}
-        </b>
+        <b>PDF {citationLabel(result?.matched ? hit : { ...hit, fragment: null })}</b>
         {result?.printed && <small>印刷页 {result.printed}</small>}
         <span class="spacer" />
         <Icon

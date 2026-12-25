@@ -109,7 +109,7 @@ export async function queryCodexModels(chunks, write, custom = false) {
   await send({
     method: 'initialize',
     id: expected,
-    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version: '1.1.4' } },
+    params: { clientInfo: { name: 'paper_lens', title: 'Paper Lens', version: '1.1.5' } },
   });
   for await (const part of chunks) {
     const lines = (value + part).split('\n');

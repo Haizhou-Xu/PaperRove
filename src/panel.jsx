@@ -28,6 +28,7 @@ import {
   Table2,
   ClipboardCopy,
   ClipboardPaste,
+  RotateCcw,
 } from 'lucide-preact';
 import {
   active,
@@ -39,6 +40,7 @@ import {
   uid,
   secret,
   history,
+  onHistoryReset,
   put,
   copy,
 } from './zotero.js';
@@ -102,6 +104,7 @@ export function Panel({ ctl, ctx, side, event }) {
   const [row, H] = useState(() => history().find((x) => x.key === ctx.key) || empty(ctx)),
     [draft, D] = useState(''),
     [pending, P] = useState(null),
+    [interrupted, setInterrupted] = useState(null),
     [citation, showSource] = useState(null),
     [status, N] = useState(''),
     [manual, B] = useState(null),
@@ -153,6 +156,7 @@ export function Panel({ ctl, ctx, side, event }) {
     U(false);
   }
   function fresh() {
+    setInterrupted(null);
     showSource(null);
     H(empty(ctx));
     D('');
@@ -164,6 +168,16 @@ export function Panel({ ctl, ctx, side, event }) {
     notify('');
   }
   const cmd = (id) => cfg.commands.find((x) => x.id === id);
+  useLayoutEffect(
+    () =>
+      onHistoryReset(() => {
+        task.current?.abort();
+        fresh();
+        C(config());
+        V((view) => (view === 'history' ? 'chat' : view));
+      }),
+    [ctx.key],
+  );
   useLayoutEffect(() => {
     ctl.stop = () => task.current?.abort();
     return () => {
@@ -188,7 +202,7 @@ export function Panel({ ctl, ctx, side, event }) {
   }, [event]);
   useLayoutEffect(() => {
     if (scroll.current && followBottom.current) scroll.current.scrollTop = scroll.current.scrollHeight;
-  }, [pending, list, side, view]);
+  }, [pending, list, side, view, interrupted]);
   useLayoutEffect(() => {
     const el = entry.current;
     if (el) {
@@ -234,6 +248,7 @@ export function Panel({ ctl, ctx, side, event }) {
   }
   async function run(id = '', question = draft, selection = sel, retry = false, override) {
     if (task.current || manual) return;
+    setInterrupted(null);
     showSource(null);
     followBottom.current = true;
     setAway(false);
@@ -328,7 +343,7 @@ export function Panel({ ctl, ctx, side, event }) {
       const material = await collect(
         now,
         source === 'follow' ? 'search' : source,
-        source === 'follow'
+        source === 'follow' && cfg.history > 0
           ? [instruction, ...list.slice(-2).map((m) => m.text.slice(0, 350))].join('\n')
           : instruction,
         options,
@@ -363,7 +378,7 @@ export function Panel({ ctl, ctx, side, event }) {
         Object.assign(material, notes, { parts: null, segmented: true });
       }
       const base = retry ? list.slice(0, -2) : list;
-      if (source === 'follow') {
+      if (source === 'follow' && cfg.history > 0) {
         const prev = base
           .slice(-2 * Math.max(cfg.history, 1))
           .reverse()
@@ -447,7 +462,18 @@ export function Panel({ ctl, ctx, side, event }) {
           lastPaint = now;
           P({ user, text, refs: material.refs });
         }
+      }).catch((e) => {
+        if (e.partial && !signal.aborted) {
+          setInterrupted({
+            text: e.partial,
+            reason: e.message,
+            args: [id, question, selection, retry, source],
+          });
+          return null;
+        }
+        throw e;
       });
+      if (answer === null) return;
       if (!signal.aborted) finish(data, answer);
     } catch (e) {
       notify(timed ? '响应超时' : signal.aborted ? '已停止' : e.message || String(e));
@@ -658,6 +684,7 @@ export function Panel({ ctl, ctx, side, event }) {
           back={open}
           reset={(r) => (r ? H(r) : fresh())}
           choose={(r) => {
+            setInterrupted(null);
             H(r);
             open();
             D('');
@@ -687,7 +714,7 @@ export function Panel({ ctl, ctx, side, event }) {
               {input}
             </>
           )}
-          {(side || list.length > 0 || pending) && (
+          {(side || list.length > 0 || pending || interrupted) && (
             <main
               ref={scroll}
               class="scroll"
@@ -698,7 +725,7 @@ export function Panel({ ctl, ctx, side, event }) {
               }}
               onClick={() => U(false)}
             >
-              {!list.length && !pending && side && (
+              {!list.length && !pending && !interrupted && side && (
                 <div class="welcome">
                   <div class="brand" />
                   <b>{ctx.refs[0]?.note ? '笔记助手' : ctx.refs.length ? '阅读助手' : 'Paper Lens'}</b>
@@ -767,6 +794,26 @@ export function Panel({ ctl, ctx, side, event }) {
                   }
                 />
               ))}
+              {interrupted && (
+                <article class="interrupted">
+                  <div class="line">
+                    <b role="alert">回答不完整 · 未保存</b>
+                    <span class="spacer" />
+                    <Icon
+                      icon={ClipboardCopy}
+                      title="复制已收到的文字"
+                      action={() => act(() => copy(interrupted.text), '已复制片段')}
+                    />
+                    <Icon icon={X} title="关闭未完成的回答" action={() => setInterrupted(null)} />
+                  </div>
+                  <small>{interrupted.reason}</small>
+                  <div class="scroll partial-text">{interrupted.text}</div>
+                  <button class="link" onClick={() => run(...interrupted.args)}>
+                    <RotateCcw size={14} />
+                    重新请求
+                  </button>
+                </article>
+              )}
               {pending && (
                 <article class="assistant generating" aria-busy="true">
                   <div class="line by">

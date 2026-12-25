@@ -35,7 +35,7 @@ export function citationParts(text) {
 }
 export function citationLabel(hit, multi = false) {
   if (!hit.page) return `文献 ${hit.doc}`;
-  return `${multi ? '文献 ' + hit.doc + ' · ' : ''}第 ${hit.page} 页${hit.fragment >= 1000000 ? ' · 选文' : hit.fragment ? ' · 片段 ' + hit.fragment : ''}`;
+  return `${multi ? '文献 ' + hit.doc + ' · ' : ''}第 ${hit.page} 页${hit.fragment >= 1000000 ? ' · 选文 ' + (hit.fragment % 1000 || 1000) : hit.fragment ? ' · 片段 ' + hit.fragment : ''}`;
 }
 export function marker(p) {
   return `[${p.i}${p.n ? ':' + p.n : ''}${p.n && p.fragment ? '#' + p.fragment : ''}]`;

@@ -228,6 +228,7 @@ export function Settings({ win, back, saved, startCommand }) {
       modelLabels: {},
       modelEfforts: {},
       localCatalog: false,
+      catalogScope: '',
       defaultModel: '',
       effort: 'auto',
       embedding: '',
@@ -345,7 +346,7 @@ export function Settings({ win, back, saved, startCommand }) {
       if (
         !c.saveHistory &&
         before.saveHistory &&
-        !win.confirm('关闭后将删除所有已保存的本地对话，继续吗？')
+        !win.confirm('关闭后将删除所有已保存的本地对话，并在各窗口开始新对话。继续吗？')
       )
         return;
       for (const q of c.profiles) {
@@ -383,7 +384,7 @@ export function Settings({ win, back, saved, startCommand }) {
         <span class="brand" />
         <b>Paper Lens</b>
         <span class="spacer" />
-        <small>v1.1.4</small>
+        <small>v1.1.5</small>
       </header>
       <div class="tabs">
         {sections.map(([id, label, I]) => (
@@ -885,7 +886,9 @@ export function Settings({ win, back, saved, startCommand }) {
               value={c.saveHistory}
               change={(saveHistory) => update({ saveHistory })}
             />
-            <small>历史记录包含提问、回答及引用选段，在当前 Zotero 配置目录以明文保存，不同步。</small>
+            <small>
+              历史记录包含提问、回答及引用选段，本机明文保存。切换此选项会开始新对话，临时对话不会补存。
+            </small>
           </>
         )}
       </div>

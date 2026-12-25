@@ -1,5 +1,5 @@
 import { codexError, effortsFor, loginState, queryCodexModels } from './codex.js';
-import { codexGuards, codexRoute, configuredCatalog } from './codex-config.js';
+import { codexGuards, codexRoute, configuredCatalog, rpcCatalog, routeTarget } from './codex-config.js';
 export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
 export const hasLocalCatalog = (p) => ['agy', 'codex'].includes(p.provider);
 export const isCLI = (p) => Object.hasOwn(cliTools, p.provider || '');
@@ -292,7 +292,7 @@ export async function listLocalModels(profile, signal, info) {
   if (profile.provider === 'agy') return listAgyModels(profile, signal);
   if (profile.provider !== 'codex') throw Error('此客户端不支持查询模型。');
   const { route, catalog, fromFile } = info || (await readCodexInfo());
-  if (fromFile) return { ...catalog, localCatalog: true };
+  if (fromFile) return { ...catalog, localCatalog: true, catalogScope: '' };
   const result = await runCLI(
     profile,
     signal,
@@ -305,7 +305,7 @@ export async function listLocalModels(profile, signal, info) {
     result.defaultModel = catalog.defaultModel;
     if (!result.models.includes(route.model)) result.models.unshift(route.model);
   } else if (route.custom) result.defaultModel = '';
-  return { ...result, localCatalog: false };
+  return rpcCatalog(profile, route, result);
 }
 export async function localRequest(profile, messages, signal, update) {
   const route = profile.provider === 'codex' ? await currentRoute() : undefined;
@@ -322,9 +322,9 @@ async function runCLI(profile, signal, args, input, update, route) {
   if (profile.provider === 'codex' && !route) route = await currentRoute();
   const command = await resolveCLI(profile);
   const listing = input === null;
-  const target = route ? JSON.stringify([command, route.provider, route.origin, route.envKey]) : command;
+  const target = route ? routeTarget(route, command) : command;
   const permission = listing ? 'models:' + target : target;
-  const destination = route ? `\n服务：${route.host || route.provider}` : '';
+  const destination = route ? `\n服务：${route.origin || route.provider}${route.path || ''}` : '';
   if (signal?.aborted) throw Error('已停止');
   if (!listing && route?.missingEnv)
     throw Error(`Zotero 未检测到 ${route.envKey}，请检查 Codex 的密钥环境变量。`);
