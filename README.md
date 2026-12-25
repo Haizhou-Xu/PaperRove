@@ -1,8 +1,8 @@
 # PaperRove for Zotero
 
-[![Zotero 10](https://img.shields.io/badge/Zotero-10-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/paper-lens)](https://github.com/Haizhou-Xu/paper-lens/releases/latest) [![Build](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/paper-lens/actions/workflows/release.yml)
+[![Zotero 10](https://img.shields.io/badge/Zotero-10-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/PaperRove)](https://github.com/Haizhou-Xu/PaperRove/releases/latest) [![Build](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml)
 
-**[下载 PaperRove](https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/paperrove.xpi)** · [版本记录](https://github.com/Haizhou-Xu/paper-lens/releases) · [反馈问题](https://github.com/Haizhou-Xu/paper-lens/issues)
+**[下载 PaperRove](https://github.com/Haizhou-Xu/PaperRove/releases/latest/download/paperrove.xpi)** · [版本记录](https://github.com/Haizhou-Xu/PaperRove/releases) · [反馈问题](https://github.com/Haizhou-Xu/PaperRove/issues)
 
 在 Zotero 内精读论文、回到原文核对引用、就证据继续追问，再把结论写入研究笔记。插件免费，无需激活。可连接自选 API、本地模型、官方命令行客户端和 CC Switch 本地路由。
 
@@ -18,9 +18,9 @@
 2. 在文献库顶部「新建笔记」按钮右侧，或右侧竖栏顶部，点青绿色折页图标打开 PaperRove。进入设置 → 模型，点「+」新建配置。「测试连接」会向所选服务发送一条简短消息，可能消耗额度。点「保存配置」应用更改。
 3. 打开有文字层的 PDF，点「分析文献」。也可用 Ctrl+/ 或 ⌘+/ 打开浮窗。按回车发送，Shift+回车换行，Esc 停止。
 
-**从 Paper Lens 升级**：2.0.2 起改名为 PaperRove。直接覆盖安装，不用卸载旧版。插件 ID `paper-lens@local.zotero`、更新地址、原有配置、已保存密钥的查找方式、历史和知识库路径均保持不变。自动更新取决于 GitHub 发布、客户端设置与网络；不进行账号、密钥或会话的跨设备同步。
+**已有安装**：PaperRove 从 v1.0.0 开始编号。如果已安装版本号更高的旧包，请从文件手动安装一次 `paperrove.xpi`，不要等待自动降级。插件 ID、原有配置、已保存密钥的查找方式、历史和知识库路径保持不变。后续版本通过本仓库的 `updates.json` 检查更新，取决于 Zotero 设置与网络。
 
-## 2.0 阅读工作台
+## 阅读工作台
 
 <p align="center"><img src="docs/workbench.png" width="31%" alt="精读工作台"/> <img src="docs/notes.png" width="31%" alt="笔记"/> <img src="docs/library.png" width="31%" alt="本地知识库"/></p>
 
@@ -73,7 +73,7 @@ API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型�
 
 ### Antigravity 没收到问题时
 
-1. 确认设置页版本为 **1.1.2** 或更高。旧版的固定 `--print` 文本可能成为模型唯一收到的指令，1.1.2 用 `stream-json` 把问题、历史和所选材料合并为单条 `user` 消息。需要支持该输入与输出格式的 `agy` 版本。
+1. 确认本机 `agy` 支持 `stream-json` 输入和输出。PaperRove 将问题、历史和所选材料合并为单条 `user` 消息发送。
 2. 在「模型」中选择「本地 · Antigravity CLI」，点「获取模型」，选好模型并保存。「测试连接」会发送一条随机短码验证消息确实送达，会消耗一次调用。测试和问答均可取消。若有运行许可确认框，请先核对程序路径，批准或取消。
 3. 旧的失败回答不会自动修复。请新建对话，打开论文后选「智能追问」或「PDF 全文」再发问题。普通「对话模式」不会自动发送论文。若请求超时或取消，输入保留，可以修改后重发。
 
@@ -112,6 +112,6 @@ npm test
 npm run build
 ```
 
-使用 Node.js 22。输出 `paperrove.xpi`、兼容旧下载链接的同内容 `paper-lens.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件及 `static/manifest.json`，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
+使用 Node.js 22。输出 `paperrove.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件及 `static/manifest.json`，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
 
 在 macOS 的 Zotero 10.0.11 隔离配置中使用自制 20 页 PDF、模拟 API 和 CLI 测试替身验收了取字、引用、笔记、公式、智能追问和进程通信；已检测三个本地 CLI 程序路径。未使用真实用户账号自动发送付费请求。报告问题时请移除密钥、论文正文和个人信息。

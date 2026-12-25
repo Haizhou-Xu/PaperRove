@@ -29,7 +29,6 @@ jobs:
           name: release
           path: |
             paperrove.xpi
-            paper-lens.xpi
             updates.json
             SHA256SUMS
   publish:
@@ -48,5 +47,5 @@ jobs:
         run: |
           sha256sum --check SHA256SUMS
           if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --generate-notes --title "PaperRove $GITHUB_REF_NAME" paperrove.xpi paper-lens.xpi updates.json SHA256SUMS
+            gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" --latest --generate-notes --title "PaperRove $GITHUB_REF_NAME" paperrove.xpi updates.json SHA256SUMS
           fi

@@ -39,6 +39,7 @@ for (const [k, v] of Object.entries(files)) fs.writeFileSync('dist/' + k, v);
 const bytes = zipSync(files, { level: 9, mtime: new Date(2026, 0, 1) });
 const {
   version,
+  homepage_url: homepage,
   applications: { zotero },
 } = JSON.parse(files['manifest.json'].toString());
 if (
@@ -46,6 +47,9 @@ if (
   !/^\d+\.\d+\.\d+$/.test(version)
 )
   throw Error('Invalid release version');
+if (zotero.update_url !== `${homepage}/releases/latest/download/updates.json`)
+  throw Error('Update manifest must point to the release repository');
+const asset = 'paperrove.xpi';
 const hash = createHash('sha256').update(bytes).digest('hex');
 const updates = {
   addons: {
@@ -53,7 +57,7 @@ const updates = {
       updates: [
         {
           version,
-          update_link: `https://github.com/Haizhou-Xu/paper-lens/releases/download/v${version}/paperrove.xpi`,
+          update_link: `${homepage}/releases/download/v${version}/${asset}`,
           update_hash: `sha256:${hash}`,
           applications: {
             zotero: {
@@ -66,9 +70,7 @@ const updates = {
     },
   },
 };
-// Older direct download links still point to the previous release asset name.
-const assets = ['paperrove.xpi', 'paper-lens.xpi'];
-for (const name of assets) fs.writeFileSync(name, bytes);
+fs.writeFileSync(asset, bytes);
 fs.writeFileSync('updates.json', JSON.stringify(updates, null, 2) + '\n');
-fs.writeFileSync('SHA256SUMS', assets.map((name) => `${hash}  ${name}\n`).join(''));
-console.log('Built paperrove.xpi');
+fs.writeFileSync('SHA256SUMS', `${hash}  ${asset}\n`);
+console.log(`Built ${asset} v${version}`);

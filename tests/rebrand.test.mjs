@@ -1,19 +1,28 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import manifest from '../static/manifest.json' with { type: 'json' };
 import { clientInfo, productName, readingTitle } from '../src/brand.js';
 import { appendReading, config, secret } from '../src/zotero.js';
 
-test('PaperRove installs over Paper Lens and uses its update manifest', () => {
+test('PaperRove keeps the original add-on ID and uses the PaperRove release channel', () => {
   assert.equal(productName, 'PaperRove');
   assert.equal(clientInfo.title, productName);
   assert.equal(readingTitle, 'PaperRove · 精读笔记');
   const { id, update_url } = manifest.applications.zotero;
   assert.equal(id, 'paper-lens@local.zotero');
-  assert.equal(
-    update_url,
-    'https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/updates.json',
-  );
+  assert.equal(manifest.homepage_url, 'https://github.com/Haizhou-Xu/PaperRove');
+  assert.equal(update_url, `${manifest.homepage_url}/releases/latest/download/updates.json`);
+});
+
+test('release metadata and install instructions use the same version and download channel', () => {
+  const read = (name) => readFileSync(new URL(`../${name}`, import.meta.url), 'utf8');
+  assert.equal(JSON.parse(read('package.json')).version, manifest.version);
+  const lock = JSON.parse(read('package-lock.json'));
+  assert.equal(lock.version, manifest.version);
+  assert.equal(lock.packages[''].version, manifest.version);
+  assert(read('README.md').includes(`${manifest.homepage_url}/releases/latest/download/paperrove.xpi`));
+  assert(read('.github/workflows/release.yml').includes('paperrove.xpi updates.json SHA256SUMS'));
 });
 
 test('upgrades keep saved profile and credential lookup keys', (t) => {

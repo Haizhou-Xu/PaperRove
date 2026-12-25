@@ -1,15 +1,15 @@
 {
   "manifest_version": 2,
   "name": "PaperRove",
-  "version": "2.0.2",
+  "version": "1.0.0",
   "description": "文献精读、引用核对、笔记与本地知识库 | Explore papers. Connect ideas.",
   "author": "Haizhou-Xu",
-  "homepage_url": "https://github.com/Haizhou-Xu/paper-lens",
+  "homepage_url": "https://github.com/Haizhou-Xu/PaperRove",
   "icons": { "48": "icon.svg", "96": "icon.svg" },
   "applications": {
     "zotero": {
       "id": "paper-lens@local.zotero",
-      "update_url": "https://github.com/Haizhou-Xu/paper-lens/releases/latest/download/updates.json",
+      "update_url": "https://github.com/Haizhou-Xu/PaperRove/releases/latest/download/updates.json",
       "strict_min_version": "10.0",
       "strict_max_version": "10.*"
     }
