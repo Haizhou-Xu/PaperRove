@@ -6,10 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import http from 'node:http';
 import { Script } from 'node:vm';
+import { setTimeout as delay } from 'node:timers/promises';
 import manifest from '../static/manifest.json' with { type: 'json' };
 import './verify-host-input.mjs';
 const app = process.argv[2];
-const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'paperrove-test-')));
+const temp = (process.env.GITHUB_ACTIONS === 'true' && process.env.RUNNER_TEMP) || os.tmpdir();
+const dir = fs.realpathSync.native(fs.mkdtempSync(path.join(temp, 'paperrove-test-')));
 const data = path.join(dir, 'data'),
   profile = path.join(dir, 'profile'),
   extensions = path.join(profile, 'extensions');
@@ -140,7 +142,7 @@ const code = `function startup(){(async()=>{
     await until(()=>q('[title="打开笔记"]'),'saved note control missing');q('[title="打开笔记"]').click();
     await until(()=>[...Services.wm.getEnumerator(null)].some(w=>[...w.document.querySelectorAll('note-editor')].some(el=>el._editorInstance&&(el._editorInstance.itemID??el._editorInstance._item?.id??el.item?.id)===note.id)),'saved note did not open');
     status.success=true;
-  }catch(e){status.error=String(e);}finally{await IOUtils.writeJSON(result,status);setTimeout(()=>Services.startup.quit(Components.interfaces.nsIAppStartup.eForceQuit),400);}
+  }catch(e){status.error=String(e);}finally{await IOUtils.writeJSON(result,status,{tmpPath:result+'.tmp'});setTimeout(()=>Services.startup.quit(Components.interfaces.nsIAppStartup.eForceQuit),400);}
 })()}`;
 new Script(code);
 const fixtureDirectory = path.join(dir, 'fixture');
@@ -150,18 +152,38 @@ fs.writeFileSync(path.join(fixtureDirectory, 'bootstrap.js'), code);
 fs.writeFileSync(path.join(extensions, fixture.applications.zotero.id), fixtureDirectory + '\n');
 const logFile = path.join(dir, 'test-log.txt'),
   log = fs.openSync(logFile, 'w');
-const child = spawn(app, ['-no-remote', '-profile', profile, '-datadir', data, '-ZoteroDebugText'], {
-  stdio: ['ignore', log, log],
-  env: { ...process.env, MOZ_NO_REMOTE: '1', CODEX_HOME: path.join(dir, 'codex-test') },
-});
+const windows = process.platform === 'win32';
+const child = spawn(
+  app,
+  [
+    ...(windows ? ['-wait-for-browser'] : []),
+    '-no-remote',
+    '-profile',
+    profile,
+    '-datadir',
+    data,
+    '-ZoteroDebugText',
+  ],
+  {
+    stdio: ['ignore', log, log],
+    env: { ...process.env, MOZ_NO_REMOTE: '1', CODEX_HOME: path.join(dir, 'codex-test') },
+  },
+);
 fs.closeSync(log);
 const timeout = setTimeout(() => child.kill(), 150000);
+const deadline = Date.now() + 150000;
+const resultPath = path.join(dir, 'result.json');
 try {
   await new Promise((resolve, reject) => {
     child.once('error', reject);
     child.once('exit', resolve);
   });
-  if (!fs.existsSync(path.join(dir, 'result.json'))) {
+  // A Windows launcher can exit while the process holding the profile is still running.
+  if (windows) {
+    while (Date.now() < deadline && !fs.existsSync(resultPath)) await delay(300);
+    if (fs.existsSync(resultPath)) await delay(1800);
+  }
+  if (!fs.existsSync(resultPath)) {
     console.error(
       fs
         .readFileSync(logFile, 'utf8')
@@ -175,11 +197,13 @@ try {
     );
     throw Error('Test host ended before writing result');
   }
-  const result = JSON.parse(fs.readFileSync(path.join(dir, 'result.json'), 'utf8'));
+  const result = JSON.parse(fs.readFileSync(resultPath, 'utf8'));
   console.log({ os: process.platform, arch: process.arch, ...result, received });
   if (!result.success || !received) throw Error('Host verification failed');
 } finally {
   clearTimeout(timeout);
   server.close();
-  fs.rmSync(dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 200 });
+  if (!windows || fs.existsSync(resultPath)) {
+    await fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 300 });
+  }
 }
