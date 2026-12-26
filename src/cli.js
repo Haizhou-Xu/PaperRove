@@ -1,4 +1,5 @@
 import { codexError, effortsFor, loginState, queryCodexModels } from './codex.js';
+import { absoluteProgramPath, programDirs, windowsLaunch } from './platform.js';
 import { claudeStream, codexStream } from './cli-stream.js';
 import { codexGuards, codexRoute, configuredCatalog, rpcCatalog, routeTarget } from './codex-config.js';
 export const cliTools = { codex: 'codex', claude: 'claude', agy: 'agy' };
@@ -127,7 +128,11 @@ export function cliInput(messages, provider) {
 function runtime() {
   return ChromeUtils.importESModule('resource://gre/modules/Subprocess.sys.mjs').Subprocess;
 }
-const home = () => Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
+const env = (key) => Services.env.get(key) || '';
+const home = () =>
+  Zotero.isWin && absoluteProgramPath(env('USERPROFILE'), true)
+    ? env('USERPROFILE')
+    : Services.dirsvc.get('Home', Components.interfaces.nsIFile).path;
 export async function currentRoute() {
   const root = Services.env.get('CODEX_HOME') || PathUtils.join(home(), '.codex');
   let text = '';
@@ -164,42 +169,65 @@ export async function readCodexInfo() {
 async function searchPath() {
   const root = home(),
     separator = Zotero.isWin ? ';' : ':';
-  const candidates = [PathUtils.join(root, '.local', 'bin'), PathUtils.join(root, '.npm-global', 'bin')];
+  const nvm = [];
   if (!Zotero.isWin) {
-    const dir = PathUtils.join(root, '.nvm', 'versions', 'node');
+    const dir = PathUtils.join(
+      absoluteProgramPath(env('NVM_DIR'), false) ? env('NVM_DIR') : PathUtils.join(root, '.nvm'),
+      'versions',
+      'node',
+    );
     try {
       for (const d of (await IOUtils.getChildren(dir)).sort((a, b) =>
         b.localeCompare(a, undefined, { numeric: true }),
       ))
-        candidates.push(PathUtils.join(d, 'bin'));
+        nvm.push(d);
     } catch {}
-    candidates.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin');
   }
-  const inherited = Services.env
-    .get('PATH')
-    .split(separator)
-    .filter((x) => x && PathUtils.isAbsolute(x));
-  return [...new Set([...candidates, ...inherited])].join(separator);
+  return programDirs({
+    win: Zotero.isWin,
+    mac: Zotero.isMac,
+    home: root,
+    env,
+    nvm,
+    join: (...p) => PathUtils.join(...p),
+  }).join(separator);
 }
 export async function resolveCLI(p) {
+  return (await launchPlan(p, await searchPath())).entry;
+}
+async function launchPlan(p, paths) {
   if (!isCLI(p)) throw Error('请选择本地客户端。');
   const tool = cliTools[p.provider],
     path = (p.executable || '').trim(),
-    exe = tool + (Zotero.isWin ? '.exe' : '');
+    exe = tool;
+  if (Zotero.isWin)
+    return windowsLaunch(
+      tool,
+      paths.split(';').filter(Boolean),
+      (...p) => PathUtils.join(...p),
+      async (file) => {
+        try {
+          return (await IOUtils.stat(file)).type === 'regular';
+        } catch {
+          return false;
+        }
+      },
+      path,
+    );
   if (path) {
     if (
-      !PathUtils.isAbsolute(path) ||
+      !absoluteProgramPath(path, false) ||
       PathUtils.filename(path).toLowerCase() !== exe ||
       /\0|\r|\n/.test(path)
     )
       throw Error(`请指定 ${exe} 的完整可执行路径。`);
     if (!(await IOUtils.exists(path))) throw Error('找不到该程序。');
-    return path;
+    return { command: path, entry: path, prefix: [] };
   }
   try {
-    const file = await runtime().pathSearch(exe, { PATH: await searchPath() });
-    if (!file) throw Error();
-    return file;
+    const file = await runtime().pathSearch(exe, { PATH: paths });
+    if (!absoluteProgramPath(file, false) || PathUtils.filename(file) !== exe) throw Error();
+    return { command: file, entry: file, prefix: [] };
   } catch {
     throw Error(`没有找到 ${exe}，请先安装官方 CLI，或填写绝对路径。`);
   }
@@ -324,9 +352,11 @@ export async function localRequest(profile, messages, signal, update) {
 }
 async function runCLI(profile, signal, args, input, update, route) {
   if (profile.provider === 'codex' && !route) route = await currentRoute();
-  const command = await resolveCLI(profile);
+  const paths = await searchPath();
+  const { command, prefix } = await launchPlan(profile, paths);
+  const display = [command, ...prefix].join('\n');
   const listing = input === null;
-  const target = route ? routeTarget(route, command) : command;
+  const target = route ? routeTarget(route, display) : display;
   const permission = listing ? 'models:' + target : target;
   const destination = route ? `\n服务：${route.origin || route.provider}${route.path || ''}` : '';
   if (signal?.aborted) throw Error('已停止');
@@ -338,9 +368,9 @@ async function runCLI(profile, signal, args, input, update, route) {
       !win?.confirm(
         listing
           ? profile.provider === 'codex'
-            ? `允许本次 Zotero 会话使用以下程序检查登录状态和模型列表？\n${command}${destination}\n\n仅查询状态和目录，可能联网，不发送论文或提问。`
+            ? `允许本次 Zotero 会话使用以下程序检查登录状态和模型列表？\n${display}${destination}\n\n仅查询状态和目录，可能联网，不发送论文或提问。`
             : `允许本次 Zotero 会话用以下程序查询模型列表？\n${command} models\n\n仅获取当前账号模型，可能联网，不发送提问或论文。`
-          : `本次 Zotero 会话允许运行以下本地程序？\n${command}${destination}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
+          : `本次 Zotero 会话允许运行以下本地程序？\n${display}${destination}\n\n对话和选中材料将交给它当前的账号与服务商，可能联网、保留历史或产生费用。仅信任已核实的官方程序。${profile.provider === 'agy' ? '\nAntigravity 使用规划和沙箱模式，仍可能读取其授权范围内的资料。' : ''}`,
       )
     )
       throw Error('已取消本地调用。');
@@ -356,7 +386,7 @@ async function runCLI(profile, signal, args, input, update, route) {
   };
   try {
     const environment = {
-      PATH: PathUtils.parent(command) + (Zotero.isWin ? ';' : ':') + (await searchPath()),
+      PATH: PathUtils.parent(command) + (Zotero.isWin ? ';' : ':') + paths,
       HOME: home(),
       NO_COLOR: '1',
     };
@@ -371,6 +401,16 @@ async function runCLI(profile, signal, args, input, update, route) {
       'APPDATA',
       'LOCALAPPDATA',
       'USERPROFILE',
+      'HOMEDRIVE',
+      'HOMEPATH',
+      'ProgramFiles',
+      'ProgramData',
+      'WINDIR',
+      'PATHEXT',
+      'XDG_DATA_HOME',
+      'XDG_RUNTIME_DIR',
+      'XDG_CACHE_HOME',
+      'DBUS_SESSION_BUS_ADDRESS',
       'CODEX_HOME',
       'CLAUDE_CONFIG_DIR',
       'HTTPS_PROXY',
@@ -385,10 +425,11 @@ async function runCLI(profile, signal, args, input, update, route) {
       if (route.envKey && !route.missingEnv) environment[route.envKey] = Services.env.get(route.envKey);
     }
     if (signal?.aborted) throw Error('已停止');
+    profile.verifySource?.();
     try {
       child = await runtime().call({
         command,
-        arguments: args,
+        arguments: [...prefix, ...args],
         environment,
         workdir: dir,
         stderr: 'pipe',
@@ -404,7 +445,11 @@ async function runCLI(profile, signal, args, input, update, route) {
     if (signal?.aborted) stop();
     const send = async () => {
       try {
-        if (!listing) await child.stdin.write(input);
+        if (!listing) {
+          if (signal?.aborted) throw Error('已停止');
+          profile.verifySource?.();
+          await child.stdin.write(input);
+        }
       } finally {
         await child.stdin.close();
       }

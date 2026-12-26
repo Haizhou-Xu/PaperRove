@@ -11,7 +11,7 @@ const bundle = await build({
   globalName: 'LensAddon',
   bundle: true,
   platform: 'browser',
-  target: 'firefox128',
+  target: 'firefox115',
   write: false,
   jsx: 'automatic',
   jsxImportSource: 'preact',
@@ -24,6 +24,8 @@ function startup(data,reason){return LensAddon.startup(data,reason)}
 function shutdown(data,reason){return LensAddon.shutdown(data,reason)}
 function onMainWindowLoad({window}){LensAddon.attach(window)}
 function onMainWindowUnload({window}){LensAddon.detach(window)}
+function onLibraryViewLoad({window,libraryView}){LensAddon.libraryViewChanged(window,libraryView,true)}
+function onLibraryViewUnload({window,libraryView}){LensAddon.libraryViewChanged(window,libraryView,false)}
 function install(){} function uninstall(){}`,
   },
 });

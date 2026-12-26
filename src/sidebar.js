@@ -1,4 +1,5 @@
 import { productName } from './brand.js';
+import { isLibrary, libraryView } from './host-compat.js';
 
 // Keep the sidebar buttons outside Zotero's sortable list of item sections.
 const locations = [
@@ -64,24 +65,32 @@ export function installSidebar(win, host, base, toggle, close) {
     return button;
   }
 
-  function bind() {
-    const items = doc.getElementById('zotero-items-toolbar');
-    const toolbar = items || doc.getElementById('zotero-tabs-toolbar');
+  function inView(view, id) {
+    return view ? view.getElement(id) : doc.getElementById(id);
+  }
+  function bindView(view) {
+    const items = inView(view, 'zotero-items-toolbar');
+    const toolbar = items || (!view && doc.getElementById('zotero-tabs-toolbar'));
+    const suffix = view && items?.id !== 'zotero-items-toolbar' ? `-${view.tabID}` : '';
     if (toolbar) {
-      const note = toolbar.querySelector('#zotero-tb-note-add');
+      const note = toolbar.querySelector('#zotero-tb-note-add,.zotero-tb-note-add');
       mount(
         toolbar,
-        note?.nextSibling || toolbar.querySelector('spacer, #zotero-tb-sync'),
-        'paper-lens-toggle',
+        note?.parentNode === toolbar
+          ? note.nextSibling
+          : Array.from(toolbar.children).find((x) => x.matches('spacer, #zotero-tb-sync')),
+        'paper-lens-toggle' + suffix,
       );
     } else if (doc.getElementById('zotero-note-editor')) {
       const b = mount(doc.documentElement, null, 'paper-lens-toggle');
       if (b) Object.assign(b.style, { position: 'fixed', top: '4px', right: '6px', zIndex: '9999' });
     }
     for (const [navID, buttonID] of locations) {
-      const nav = doc.getElementById(navID);
-      if (!nav || !nav.querySelector('.inherit-flex')) continue;
-      mount(nav, nav.querySelector(':scope > .divider'), buttonID);
+      const library = navID === locations[0][0];
+      if (library && !view && win.ZoteroPane?.getLibraryView) continue;
+      const nav = inView(library ? view : null, navID);
+      if (!nav) continue;
+      mount(nav, nav.querySelector(':scope > .divider'), buttonID + (library ? suffix : ''));
       if (listeners.has(nav)) continue;
       const selectNative = (e) => {
         if (!dock || dock.nav !== nav || e.target.closest('.paper-lens-launcher')) return;
@@ -90,6 +99,45 @@ export function installSidebar(win, host, base, toggle, close) {
       nav.addEventListener('click', selectNative, true);
       nav.addEventListener('command', selectNative, true);
       listeners.set(nav, selectNative);
+    }
+  }
+
+  const observer = new win.MutationObserver(() => bind());
+  function bind(added, removed) {
+    observer.disconnect();
+    if (removed && dock && removed.contains(dock.deck)) release(false);
+    for (const [id, node] of controls)
+      if (!node.isConnected || removed?.contains(node)) {
+        node.remove();
+        controls.delete(id);
+      }
+    for (const [nav, fn] of listeners)
+      if (!nav.isConnected || removed?.contains(nav)) {
+        nav.removeEventListener('click', fn, true);
+        nav.removeEventListener('command', fn, true);
+        listeners.delete(nav);
+      }
+    const views = new Set(
+      (win.ZoteroPane?.libraryViews || []).filter((v) => v !== removed && v.loaded && v.isConnected),
+    );
+    if (added?.loaded && added.isConnected) views.add(added);
+    // A reader-only main window has no library toolbar yet.
+    if (!views.size) views.add(null);
+    const fallback = controls.get('paper-lens-toggle');
+    if (!views.has(null) && fallback?.parentNode?.id === 'zotero-tabs-toolbar') {
+      fallback.remove();
+      controls.delete('paper-lens-toggle');
+    }
+    for (const view of views) {
+      bindView(view);
+      for (const id of ['zotero-item-pane', locations[0][0]]) {
+        const node = inView(view, id);
+        if (node) observer.observe(node, { childList: true });
+      }
+    }
+    for (const id of ['zotero-context-pane', locations[1][0]]) {
+      const node = doc.getElementById(id);
+      if (node) observer.observe(node, { childList: true });
     }
   }
 
@@ -113,10 +161,15 @@ export function installSidebar(win, host, base, toggle, close) {
   }
   function open() {
     if (changing) return true;
-    const library = win.Zotero_Tabs?.selectedType === 'library';
-    const nav = doc.getElementById(locations[library ? 0 : 1][0]);
-    const deck = doc.getElementById(library ? 'zotero-item-pane-content' : 'zotero-context-pane-deck');
-    const owner = library ? doc.getElementById('zotero-item-pane') : win.ZoteroContextPane;
+    const library = isLibrary(win),
+      view = libraryView(win);
+    if (library && win.ZoteroPane?.getLibraryView && !view) {
+      release(false);
+      return false;
+    }
+    const nav = inView(view, locations[library ? 0 : 1][0]);
+    const deck = inView(view, library ? 'zotero-item-pane-content' : 'zotero-context-pane-deck');
+    const owner = library ? inView(view, 'zotero-item-pane') : win.ZoteroContextPane;
     if (!nav || !deck?.parentNode || !owner || !win.Zotero_Tabs) {
       release(false);
       return false;
@@ -143,12 +196,6 @@ export function installSidebar(win, host, base, toggle, close) {
   }
 
   bind();
-  // Custom elements may finish populating after plugin startup.
-  const observer = new win.MutationObserver(bind);
-  for (const id of ['zotero-item-pane', 'zotero-context-pane', ...locations.map(([id]) => id)]) {
-    const node = doc.getElementById(id);
-    if (node) observer.observe(node, { childList: true });
-  }
   return {
     open,
     release,

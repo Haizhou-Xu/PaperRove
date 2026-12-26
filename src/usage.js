@@ -96,22 +96,45 @@ export function addMetric(days, entry, day = dateKey()) {
   }
   if (entry.question) row.questions++;
   if (entry.reply) row.replies++;
-  if (entry.usage) {
+  if (entry.paper) {
+    const { library, key } = entry.paper;
+    row.activity ||= [];
+    let item = row.activity.find((x) => x.library === library && x.key === key);
+    if (!item) {
+      item = { library, key, questions: 0, tokens: 0 };
+      row.activity.push(item);
+    }
+    if (entry.question) item.questions++;
+    if (entry.usage) item.tokens += entry.usage.input + entry.usage.output;
+  }
+  if (entry.usage || entry.failure) {
     const name = String(entry.model || '未知模型').slice(0, 160);
     let m = row.models.find((x) => x.name === name);
     if (!m) {
       m = { name, calls: 0, input: 0, output: 0, estimated: 0, reasoning: 0 };
       row.models.push(m);
     }
+    if (entry.failure) {
+      m.failed = (m.failed || 0) + 1;
+      return;
+    }
+    if (Number.isFinite(entry.elapsed)) {
+      m.elapsed = (m.elapsed || 0) + entry.elapsed;
+      m.timed = (m.timed || 0) + 1;
+    }
+    if (Number.isFinite(entry.cost)) {
+      m.cost = (m.cost || 0) + entry.cost;
+      m.priced = (m.priced || 0) + 1;
+    }
     m.calls++;
     m.input += entry.usage.input;
     m.output += entry.usage.output;
     m.reasoning += entry.usage.reasoning || 0;
-    if (entry.usage.estimated) m.estimated++;
+    if (entry.usage.estimated) m.estimated = (m.estimated || 0) + 1;
   }
 }
-export function report(days, today = new Date()) {
-  const keys = daysBack(182, today),
+export function report(days, today = new Date(), span = 182) {
+  const keys = daysBack(span, today),
     models = new Map(),
     papers = new Map();
   const weekday = (today.getDay() + 6) % 7;
@@ -137,8 +160,19 @@ export function report(days, today = new Date()) {
         output: 0,
         reasoning: 0,
       };
-      for (const field of ['calls', 'estimated', 'input', 'output', 'reasoning'])
-        item[field] += m[field] || 0;
+      for (const field of [
+        'calls',
+        'estimated',
+        'input',
+        'output',
+        'reasoning',
+        'timed',
+        'failed',
+        'elapsed',
+        'priced',
+        'cost',
+      ])
+        item[field] = (item[field] || 0) + (m[field] || 0);
       models.set(m.name, item);
       input += m.input;
       output += m.output;

@@ -1,4 +1,7 @@
 import { render } from 'preact';
+import { useState } from 'preact/hooks';
+import { Insights } from './insights.jsx';
+import { useMarks } from './shelf.jsx';
 import { stopLocal } from './cli.js';
 import css from './style.css';
 import markBytes from '../static/icon.svg';
@@ -27,11 +30,24 @@ function uiRoot(host) {
     shadow = host.shadowRoot || host.attachShadow({ mode: 'open' }),
     style = el(doc, 'style'),
     root = el(doc, 'div');
-  style.textContent = css;
+  style.textContent = compatibleCSS(doc.defaultView);
   root.style.cssText = 'height:100%;min-height:0;width:100%';
   root.style.setProperty('--brand-mark', `url("${mark}")`);
   shadow.replaceChildren(style, root);
   return root;
+}
+function compatibleCSS(win) {
+  if (win.CSS?.supports('color', 'light-dark(black, white)')) return css;
+  // ESR 115 cannot parse light-dark(). Preserve explicit and automatic themes.
+  const light = [],
+    dark = [];
+  const sheet = css.replace(/light-dark\((#[\da-f]+|white),\s*(#[\da-f]+|white)\)/gi, (_, a, b) => {
+    const name = `--pr-color-${light.length}`;
+    light.push(`${name}:${a}`);
+    dark.push(`${name}:${b}`);
+    return `var(${name})`;
+  });
+  return `${sheet}\n.lens{${light.join(';')}}.lens.dark{${dark.join(';')}}@media(prefers-color-scheme:dark){.lens.auto{${dark.join(';')}}}`;
 }
 function preferences(host) {
   if (!alive || host.shadowRoot?.childElementCount) return;
@@ -56,6 +72,72 @@ function preferences(host) {
     { once: true },
   );
 }
+const panels = new Map();
+function Expanded({ kind, win }) {
+  const bookmarks = useMarks(),
+    [notice, N] = useState('');
+  const act = async (fn, msg) => {
+    try {
+      if ((await fn()) !== false) N(msg || '');
+    } catch (e) {
+      N(e.message);
+    }
+  };
+  const saved = () => {
+    for (const c of windows.values()) if (c.shown) c.show(c.side);
+    win.close();
+  };
+  return (
+    <div class={`lens expanded ${config().theme}`}>
+      {kind === 'settings' ? (
+        <Settings win={win} back={() => win.close()} saved={saved} />
+      ) : (
+        <Insights win={win} back={() => win.close()} bookmarks={bookmarks} act={act} />
+      )}
+      {notice && (
+        <button class="status" onClick={() => N('')}>
+          {notice}
+        </button>
+      )}
+    </div>
+  );
+}
+function expand(owner, kind) {
+  const prior = panels.get(kind);
+  if (prior && !prior.closed) {
+    prior.focus();
+    return;
+  }
+  const win = owner.openDialog(
+    'about:blank',
+    '_blank',
+    'chrome,dialog=no,resizable,width=760,height=790',
+  );
+  if (!win) throw Error('无法打开窗口。');
+  panels.set(kind, win);
+  const init = () => {
+    if (win.closed || !alive) return;
+    const d = win.document;
+    d.title = 'PaperRove · ' + (kind === 'settings' ? '设置' : '统计');
+    d.body.style.cssText = 'height:100vh;margin:0;overflow:hidden';
+    const host = el(d, 'div');
+    host.id = 'paperrove-' + kind;
+    host.style.height = '100%';
+    d.body.append(host);
+    const root = uiRoot(host);
+    win.addEventListener(
+      'unload',
+      () => {
+        panels.delete(kind);
+        render(null, root);
+      },
+      { once: true },
+    );
+    render(<Expanded win={win} kind={kind} />, root);
+  };
+  if (win.document.readyState === 'complete') init();
+  else win.addEventListener('load', init, { once: true });
+}
 function menu(doc, parent, label, actions) {
   if (!parent) return;
   const m = doc.createXULElement('menu'),
@@ -77,6 +159,7 @@ export function attach(win) {
     main = doc.getElementById('browser'),
     note = doc.getElementById('zotero-note-editor');
   if (!main && !note && !doc.getElementById('reader')) return;
+  if (main && (!document?.defaultView || document.defaultView.closed)) document = doc;
   const host = el(doc, 'div');
   host.id = 'paper-lens-host';
   host.style.display = 'none';
@@ -151,11 +234,29 @@ export function attach(win) {
     );
   }
   function draw() {
-    render(<Panel key={ctx.key} ctl={ctl} ctx={ctx} side={ctl.side} event={event} />, root);
+    render(
+      <Panel
+        key={JSON.stringify([ctx.tabID, ctx.key])}
+        ctl={ctl}
+        ctx={ctx}
+        side={ctl.side}
+        event={event}
+      />,
+      root,
+    );
     place();
   }
   const ctl = {
+    libraryChanged(view, added) {
+      sidebar.bind(added ? view : null, added ? null : view);
+      if (!added && ctx?.tabID === view.tabID) ctl.stop?.();
+      if (ctl.shown) {
+        ctl.sync();
+        place();
+      }
+    },
     openReader: (m) => openLongReader(win, m, uiRoot),
+    expand: (kind) => expand(win, kind),
     shown: false,
     side: true,
     drag(e) {
@@ -189,7 +290,7 @@ export function attach(win) {
       if (!ctl.shown || win.closed) return;
       try {
         const next = current(win);
-        if (next.key !== ctx.key || next.reader !== ctx.reader) {
+        if (next.key !== ctx.key || next.reader !== ctx.reader || next.tabID !== ctx.tabID) {
           ctl.stop?.();
           ctx = next;
           event = {};
@@ -231,7 +332,7 @@ export function attach(win) {
   added.push(
     menu(doc, doc.getElementById('menu_ToolsPopup'), productName, [
       ['打开侧边栏', () => ctl.show(true)],
-      ['打开浮窗  Ctrl+/', () => ctl.show(false)],
+      ['打开浮窗  ' + (Zotero.isMac ? '⌘' : 'Ctrl+') + '/', () => ctl.show(false)],
       ['模型与提示词…', () => ctl.show(true, { settings: true })],
     ]),
   );
@@ -263,9 +364,19 @@ export function attach(win) {
   on(win, 'unload', () => detach(win));
   return ctl;
 }
+export function libraryViewChanged(win, view, added) {
+  if (!alive || !ready || win.closed || !view) return;
+  const ctl = added ? attach(win) : windows.get(win);
+  ctl?.libraryChanged(view, added);
+}
 export function detach(win) {
   const ctl = windows.get(win);
   windows.delete(win);
+  if (document === win.document) {
+    document =
+      [...windows.keys()].find((w) => !w.closed && w.Zotero_Tabs)?.document ||
+      Services.appShell.hiddenDOMWindow.document;
+  }
   try {
     ctl?.destroy();
   } catch (e) {
@@ -279,7 +390,7 @@ function connectReader(id) {
   };
   const show = (reader, detail) => {
     const win = reader._window || Zotero.getMainWindow();
-    if (reader.tabID && win.Zotero_Tabs.selectedID !== reader.tabID)
+    if (reader.tabID && win.Zotero_Tabs && win.Zotero_Tabs.selectedID !== reader.tabID)
       win.Zotero_Tabs.select(reader.tabID);
     attach(win)?.show(true, detail);
   };
@@ -382,7 +493,7 @@ export async function startup({ id, rootURI }) {
       win.addEventListener(
         'load',
         () => {
-          if (win.location.href.startsWith('chrome://zotero/content/note.xhtml')) attach(win);
+          if (/^chrome:\/\/zotero\/content\/(note|reader)\.xhtml/.test(win.location.href)) attach(win);
         },
         { once: true },
       );
@@ -391,9 +502,11 @@ export async function startup({ id, rootURI }) {
   Services.obs.addObserver(watcher, 'domwindowopened');
   for (const win of Zotero.getMainWindows()) attach(win);
   for (const win of Services.wm.getEnumerator(null))
-    if (win.location?.href.startsWith('chrome://zotero/content/note.xhtml')) attach(win);
+    if (/^chrome:\/\/zotero\/content\/(note|reader)\.xhtml/.test(win.location?.href)) attach(win);
 }
 export async function shutdown() {
+  for (const panel of panels.values()) if (!panel.closed) panel.close();
+  panels.clear();
   closeReaders();
   clearJobs();
   stopLocal();

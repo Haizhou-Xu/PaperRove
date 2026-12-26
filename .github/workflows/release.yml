@@ -9,7 +9,12 @@ permissions:
   contents: read
 jobs:
   build:
-    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -20,11 +25,31 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: npm test
       - run: npm run build
-      - run: sha256sum --check SHA256SUMS && unzip -t paperrove.xpi
-      - if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
-        run: test "$GITHUB_REF_NAME" = "v$(node -p 'require("./package.json").version')"
+      - run: node tests/verify-package.mjs
+      - name: Verify Zotero 11 desktop on Linux
+        if: runner.os == 'Linux' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends xvfb xauth libgtk-3-0t64 libdbus-glib-1-2 libasound2t64
+          curl --fail --location --retry 3 -o "$RUNNER_TEMP/zotero.tar.xz" https://download.zotero.org/client/release/11.0/Zotero-11.0_linux-x86_64.tar.xz
+          echo "b701b3a1c2350098211724a87dc39dcb15e37046ae818b5ff7010d7b545407ba  $RUNNER_TEMP/zotero.tar.xz" | sha256sum --check
+          mkdir "$RUNNER_TEMP/zotero"
+          tar -xJf "$RUNNER_TEMP/zotero.tar.xz" -C "$RUNNER_TEMP/zotero" --strip-components=1
+          xvfb-run -a node scripts/test-zotero.mjs "$RUNNER_TEMP/zotero/zotero"
+      - name: Verify Zotero 11 desktop on Windows
+        if: runner.os == 'Windows' && github.ref == 'refs/heads/main' && github.event_name == 'push'
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'zotero.zip'
+          $folder = Join-Path $env:RUNNER_TEMP 'Zotero Test'
+          Invoke-WebRequest -Uri 'https://download.zotero.org/client/release/11.0/Zotero-11.0_win-x64.zip' -OutFile $archive
+          if ((Get-FileHash -Algorithm SHA256 $archive).Hash -ne '29d1c72b258d757e64a30f6c7efe166a8b923928c8c4d6be3e4cd2b637bd247c') { throw 'Zotero checksum mismatch' }
+          Expand-Archive -Path $archive -DestinationPath $folder
+          $exe = Get-ChildItem $folder -Filter 'zotero.exe' -File -Recurse | Select-Object -First 1
+          if (-not $exe) { throw 'Zotero was not found' }
+          node scripts/test-zotero.mjs $exe.FullName
       - uses: actions/upload-artifact@v7
-        if: startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
+        if: runner.os == 'Linux' && startsWith(github.ref, 'refs/tags/v') && github.event_name == 'push'
         with:
           name: release
           path: |

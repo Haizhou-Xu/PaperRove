@@ -1,7 +1,9 @@
 import { useState, useEffect, useRef, useMemo } from 'preact/hooks';
 import { createPortal } from 'preact/compat';
 import { equationParts, taggedEquations } from './equations.js';
-import { previewEquation } from './zotero.js';
+import { previewEquation, previewFigure } from './zotero.js';
+import { mediaParts } from './research.js';
+import { Audit, MathTools, DataTable, CodeBlock } from './reading-ui.jsx';
 import { effortNames } from './codex.js';
 import { productName } from './brand.js';
 import { Formula, tokens } from './math.jsx';
@@ -28,9 +30,17 @@ import {
   Bookmark,
   BookOpen,
   ListTree,
+  Ellipsis,
+  Star,
 } from 'lucide-preact';
 import { asCanvas, markdownSource } from './core.js';
-import { citationParts, citationLabel, givenSource } from './citations.js';
+import {
+  citationParts,
+  citationLabel,
+  givenSource,
+  invalidCitation,
+  selectedMarkdown,
+} from './citations.js';
 import {
   colors,
   go,
@@ -46,6 +56,7 @@ import {
 } from './zotero.js';
 import { Icon } from './settings.jsx';
 function EquationLink({ hit, source, fallback, act }) {
+  const [zoom, Z] = useState(false);
   const [anchor, set] = useState(null),
     [result, R] = useState(null),
     timer = useRef(),
@@ -53,6 +64,7 @@ function EquationLink({ hit, source, fallback, act }) {
   const close = () => {
     clearTimeout(timer.current);
     set(null);
+    Z(false);
     R(null);
   };
   const leave = () => {
@@ -72,6 +84,7 @@ function EquationLink({ hit, source, fallback, act }) {
       root,
       style: {
         width: w,
+        '--image-limit': Math.max(95, b.height * 0.46 - 110) + 'px',
         left: Math.max(8, Math.min(b.width - w - 10, a.left - b.left - w / 2 + a.width / 2)),
         [lower ? 'top' : 'bottom']: lower ? a.bottom - b.top + 5 : b.bottom - a.top + 5,
       },
@@ -88,7 +101,9 @@ function EquationLink({ hit, source, fallback, act }) {
     const start = setTimeout(async () => {
       try {
         if (!source) throw Error('缺少唯一的文献出处。');
-        const info = await previewEquation(source, hit.number, controller.signal);
+        const info = await (hit.kind
+          ? previewFigure(source, hit, controller.signal)
+          : previewEquation(source, hit.number, controller.signal));
         if (!controller.signal.aborted) R(info);
       } catch (e) {
         if (!controller.signal.aborted) R({ error: e.message || '未能预览 PDF。' });
@@ -103,7 +118,7 @@ function EquationLink({ hit, source, fallback, act }) {
   }, [anchor]);
   const jump = () => {
     if (result?.page) {
-      act(() => go(source, result.page));
+      act(() => go(source, result.page, trigger.current?.ownerDocument.defaultView));
       close();
     } else show();
   };
@@ -124,7 +139,7 @@ function EquationLink({ hit, source, fallback, act }) {
       {anchor &&
         createPortal(
           <section
-            class="eq-pop scroll"
+            class={'eq-pop scroll ' + (zoom ? 'zoom-media' : '')}
             style={anchor.style}
             onMouseEnter={show}
             onMouseLeave={leave}
@@ -140,13 +155,36 @@ function EquationLink({ hit, source, fallback, act }) {
                   PDF 第 {result.page} 页
                 </button>
               )}
-              <Icon title="关闭公式预览" icon={X} action={close} />
+              <Icon title={hit.kind ? '关闭图表预览' : '关闭公式预览'} icon={X} action={close} />
             </div>
             {!result ? (
-              <small>正在核对公式编号…</small>
+              <small>{hit.kind ? '正在定位图表…' : '正在核对公式编号…'}</small>
+            ) : result.candidates ? (
+              <>
+                <small>同号候选 · 选择原页</small>
+                {result.candidates.map((c) => (
+                  <button
+                    class="link"
+                    onClick={() =>
+                      act(() => go(source, c.page, trigger.current?.ownerDocument.defaultView))
+                    }
+                  >
+                    第 {c.page} 页
+                  </button>
+                ))}
+              </>
             ) : result.image ? (
               <>
-                <img alt={'PDF 原文 · ' + hit.label} src={result.image} />
+                {result.caption && <small class="truncate">{result.caption}</small>}
+                <img
+                  class={hit.kind ? 'page-thumbnail' : ''}
+                  title={hit.kind ? (zoom ? '缩小原页' : '放大原页') : hit.label}
+                  onClick={() => {
+                    if (hit.kind) Z(!zoom);
+                  }}
+                  alt={'PDF 原文 · ' + hit.label}
+                  src={result.image}
+                />
                 <small class="truncate">{source.title}</small>
               </>
             ) : (
@@ -177,19 +215,21 @@ function renderText(text, refs, act, showSource, equations) {
           : parts[i + 1]?.doc && !parts[i + 2]?.doc
             ? refs?.[parts[i + 1].doc - 1]
             : null;
-      return equationParts(hit).map((x, k) =>
-        typeof x === 'string' ? (
-          x
-        ) : (
-          <EquationLink
-            key={i + ':' + k}
-            hit={x}
-            source={source}
-            act={act}
-            fallback={equations.get(x.number)}
-          />
-        ),
-      );
+      return equationParts(hit)
+        .flatMap((x) => (typeof x === 'string' ? mediaParts(x) : [x]))
+        .map((x, k) =>
+          typeof x === 'string' ? (
+            x
+          ) : (
+            <EquationLink
+              key={i + ':' + k}
+              hit={x}
+              source={source}
+              act={act}
+              fallback={!x.kind && equations.get(x.number)}
+            />
+          ),
+        );
     }
     const ref = refs?.[hit.doc - 1];
     if (!ref)
@@ -201,6 +241,13 @@ function renderText(text, refs, act, showSource, equations) {
         hit.raw
       );
     const quote = givenSource(ref, hit);
+    const invalid = invalidCitation(ref, hit);
+    if (invalid)
+      return (
+        <span class="invalid-ref" title={ref.title + ' · ' + invalid}>
+          {citationLabel(hit, refs.length > 1)} · {invalid}
+        </span>
+      );
     const label = citationLabel(quote ? hit : { ...hit, fragment: null }, refs.length > 1);
     const hint = hit.page
       ? `${ref.title}\nPDF 第 ${hit.page} 页 · ${quote ? quote.slice(0, 200) : '仅页码，未提供可核对的原句'}`
@@ -208,9 +255,18 @@ function renderText(text, refs, act, showSource, equations) {
     return (
       <button
         class="cite"
+        data-citation={`[${hit.doc}${hit.page ? ':' + hit.page : ''}${hit.fragment ? '#' + hit.fragment : ''}]`}
         title={hint}
         aria-label={`${ref.title} · ${label}`}
-        onClick={() => (hit.page ? showSource({ ref, hit }) : act(() => go(ref)))}
+        onClick={(e) =>
+          hit.page
+            ? showSource({
+                ref,
+                hit,
+                claim: e.currentTarget.closest('p,li,tr,h2,h3,h4')?.textContent.slice(0, 1600),
+              })
+            : act(() => go(ref, undefined, e.currentTarget.ownerDocument.defaultView))
+        }
       >
         {label}
       </button>
@@ -230,7 +286,7 @@ export function SourcePreview({ citation, close, act, win }) {
     translating.current = null;
     let current = true;
     setResult(null);
-    locateCitation(ref, hit, () => current).then(
+    locateCitation(ref, hit, () => current, win).then(
       (r) => {
         if (current) setResult(r);
       },
@@ -321,6 +377,13 @@ export function SourcePreview({ citation, close, act, win }) {
         <div class="source-text scroll" ref={excerpt}>
           {result.error || result.text || '此页没有可预览的文字。'}
           {translation && <p class="translation">{translation}</p>}
+          <Audit
+            key={hit.raw + ref.key + (citation.claim || '')}
+            win={win}
+            citation={citation}
+            result={result}
+            act={act}
+          />
         </div>
       )}
     </section>
@@ -340,7 +403,7 @@ export function markdown(text, refs, act, streaming = false, showSource, chapter
         case 'space':
           return null;
         case 'formula':
-          return <Formula token={t} />;
+          return streaming ? <Formula token={t} /> : <MathTools token={t} act={act} refs={refs} />;
         case 'paragraph':
           return <p>{sub()}</p>;
         case 'heading': {
@@ -356,7 +419,7 @@ export function markdown(text, refs, act, streaming = false, showSource, chapter
         case 'del':
           return <del>{sub()}</del>;
         case 'code':
-          return <pre>{t.text}</pre>;
+          return <CodeBlock token={t} act={act} />;
         case 'codespan':
           return <code>{t.text}</code>;
         case 'br':
@@ -377,7 +440,7 @@ export function markdown(text, refs, act, streaming = false, showSource, chapter
         }
         case 'table':
           return (
-            <div class="table">
+            <DataTable token={t} act={act}>
               <table>
                 <thead>
                   <tr>
@@ -396,7 +459,7 @@ export function markdown(text, refs, act, streaming = false, showSource, chapter
                   ))}
                 </tbody>
               </table>
-            </div>
+            </DataTable>
           );
         default:
           return sub();
@@ -429,7 +492,7 @@ function Suggestion({ win, act, s, m, selection }) {
   return (
     <section class="suggest">
       <div class="line">
-        <button class="truncate link" title={ref.title} onClick={() => act(() => go(ref, s.page))}>
+        <button class="truncate link" title={ref.title} onClick={() => act(() => go(ref, s.page, win))}>
           {s.tags ? ref.title : `${s.kind} · [${s.doc}:${s.page}]`}
         </button>
         <span class="spacer" />
@@ -470,7 +533,7 @@ export function useAnswer(m, act, showSource) {
     return { content, chapters };
   }, [m]);
 }
-export function Outline({ chapters, body, current }) {
+export function Outline({ chapters, body, current, onJump }) {
   if (!chapters.length) return null;
   const base = Math.min(...chapters.map((h) => h.depth));
   return (
@@ -480,9 +543,10 @@ export function Outline({ chapters, body, current }) {
           key={i}
           aria-current={current === i ? 'location' : undefined}
           style={{ paddingLeft: 9 + Math.min(3, h.depth - base) * 12 }}
-          onClick={() =>
-            body.current?.querySelector(`[data-section="${i}"]`)?.scrollIntoView({ block: 'start' })
-          }
+          onClick={() => {
+            body.current?.querySelector(`[data-section="${i}"]`)?.scrollIntoView({ block: 'start' });
+            onJump?.();
+          }}
         >
           {h.title}
         </button>
@@ -507,21 +571,23 @@ export function Message({
   const { content, chapters } = useAnswer(m, act, showSource),
     body = useRef();
   const selected = useRef('');
+  const [outline, L] = useState(false);
   function captureSelection() {
     const sel = win.getSelection();
     selected.current =
       sel?.rangeCount && body.current?.contains(sel.getRangeAt(0).commonAncestorContainer)
-        ? sel.toString().trim()
+        ? selectedMarkdown(sel.getRangeAt(0))
         : '';
   }
   const user = m.role === 'user',
     sel = m.selection;
-  const [viewPrompt, setViewPrompt] = useState(false),
+  const [more, M] = useState(false),
+    [viewPrompt, setViewPrompt] = useState(false),
     [busy, setBusy] = useState(false),
     [note, setNote] = useState(null);
   const saveReply = async () => {
     if (busy) return;
-    if (note) return act(() => openSavedNote(note));
+    if (note) return act(() => openSavedNote(note, win));
     setBusy(true);
     try {
       await act(async () => {
@@ -551,18 +617,21 @@ export function Message({
         )}
         <span class="spacer" />
         <div class="line tools">
-          {user && <Icon icon={Pencil} title="编辑问题" disabled={disabled} action={edit} />}
-          {!user && retry && (
-            <Icon icon={RotateCcw} title="重新生成" action={retry} disabled={disabled} />
+          {!user && chapters.length > 1 && (
+            <Icon
+              icon={ListTree}
+              title="快速跳转章节"
+              cls={outline ? 'chosen' : ''}
+              action={() => {
+                M(false);
+                L(!outline);
+              }}
+            />
           )}
+          {user && <Icon icon={Pencil} title="编辑问题" disabled={disabled} action={edit} />}
           <Icon icon={Copy} title="复制" action={() => act(() => copy(m.text), '已复制')} />
           {!user && (
             <>
-              <Icon
-                icon={TextCursorInput}
-                title="插入当前笔记"
-                action={() => act(() => saveNote(win, m, true), '已请求插入')}
-              />
               <button
                 class="save-reply"
                 title={note ? '打开笔记' : '保存为笔记'}
@@ -574,8 +643,52 @@ export function Message({
               </button>
             </>
           )}
-          <Icon icon={Trash2} title="删除本轮" disabled={disabled} action={remove} />
+          {user ? (
+            <Icon icon={Trash2} title="删除本轮" disabled={disabled} action={remove} />
+          ) : (
+            <Icon
+              icon={Ellipsis}
+              title="更多操作"
+              cls={more ? 'chosen' : ''}
+              action={() => {
+                L(false);
+                M(!more);
+              }}
+            />
+          )}
         </div>
+        {outline && (
+          <div class="jump-outline">
+            <Outline chapters={chapters} body={body} onJump={() => L(false)} />
+          </div>
+        )}
+        {!user && more && (
+          <div class="line more-actions">
+            {retry && (
+              <button
+                onClick={() => {
+                  M(false);
+                  retry();
+                }}
+                disabled={disabled}
+              >
+                <RotateCcw size={13} />
+                重新生成
+              </button>
+            )}
+            <button
+              title="插入当前笔记"
+              onClick={() => {
+                M(false);
+                act(() => saveNote(win, m, true), '已请求插入');
+              }}
+            >
+              <TextCursorInput size={13} />
+              插入笔记
+            </button>
+            <Icon title="删除本轮" icon={Trash2} action={remove} disabled={disabled} />
+          </div>
+        )}
       </div>
       {!user && viewPrompt && m.prompt && (
         <div class="prompt-info">
@@ -589,9 +702,17 @@ export function Message({
             />
           </div>
           <small>
-            {m.source} · {m.prompt.history} 条历史消息
+            {m.source} · {m.prompt.history} 条历史消息{m.prompt.compressed ? ' · 已压缩' : ''}
           </small>
-          {m.usage && (
+          {m.compared?.map((row, i) => (
+            <small key={i}>
+              {row.name} ·{' '}
+              {row.usage
+                ? `${row.usage.estimated ? '估算' : '实报'} ${row.usage.input} 入 / ${row.usage.output} 出`
+                : '未完成'}
+            </small>
+          ))}
+          {!m.compared && m.usage && (
             <small>
               {m.usage.estimated ? '估算' : '接口实报'} · 输入 {m.usage.input} · 输出 {m.usage.output}{' '}
               Token{m.usage.reasoning != null ? ` · 其中推理 ${m.usage.reasoning}` : ''}
@@ -713,10 +834,23 @@ export function exportThread(win, row) {
 }
 export function History({ win, act, back, choose, row, reset }) {
   const [q, Q] = useState(''),
+    [scope, F] = useState('all'),
     [, refresh] = useState(0),
-    rows = history().filter((x) =>
-      (x.title + ' ' + x.messages.map((m) => m.text).join(' ')).toLowerCase().includes(q.toLowerCase()),
-    );
+    rows = history()
+      .filter((x) =>
+        scope === 'star'
+          ? x.starred
+          : scope === 'paper'
+            ? x.key === row.key
+            : scope === 'today'
+              ? new Date(x.updated).toDateString() === new Date().toDateString()
+              : true,
+      )
+      .filter((x) =>
+        (x.title + ' ' + x.messages.map((m) => m.text).join(' '))
+          .toLowerCase()
+          .includes(q.toLowerCase()),
+      );
   return (
     <section class="settings">
       <header>
@@ -735,13 +869,41 @@ export function History({ win, act, back, choose, row, reset }) {
             onInput={(e) => Q(e.currentTarget.value)}
           />
         </div>
+        <div class="line history-filters">
+          {[
+            ['all', '全部'],
+            ['paper', '本文'],
+            ['today', '今天'],
+            ['star', '收藏'],
+          ].map(([k, n]) => (
+            <button key={k} aria-pressed={scope === k} onClick={() => F(k)}>
+              {n}
+            </button>
+          ))}
+        </div>
         {!rows.length && <small>暂无对话</small>}
         {rows.map((r) => (
           <div class="line historic" key={r.id}>
             <button class="summary" onClick={() => choose(r)}>
               <b class="truncate">{r.title}</b>
-              <small class="truncate">{r.messages[0]?.text}</small>
+              <small class="truncate">
+                {r.updated ? new Date(r.updated).toLocaleDateString() + ' · ' : ''}
+                {r.messages[0]?.text}
+              </small>
             </button>
+            <Icon
+              icon={Star}
+              title={r.starred ? '取消收藏对话' : '收藏对话'}
+              cls={r.starred ? 'is-starred' : ''}
+              action={() =>
+                act(async () => {
+                  const next = { ...r, starred: !r.starred };
+                  await put(next);
+                  if (row.id === r.id) reset(next);
+                  refresh((x) => x + 1);
+                })
+              }
+            />
             <Icon
               icon={Pencil}
               title="重命名"

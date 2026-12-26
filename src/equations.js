@@ -1,6 +1,6 @@
 const number = String.raw`\d{1,4}(?:\.\d{1,3})?[a-z]?`;
 const reference = new RegExp(
-  String.raw`(?:公式|方程式?|式|\b(?:eq(?:uation)?s?\.?))\s*(?:[（(]\s*(${number})\s*[)）]|(${number})(?!\w|\.\d|\s*[%％]))`,
+  String.raw`(?:公式|方程式?|(?<![模格方形样范仪款算])式|\b(?:eq(?:uation)?s?\.?))\s*(?:[（(]\s*(${number})\s*[)）]|(${number})(?!\w|\.\d|\s*[%％]))`,
   'gi',
 );
 export function equationParts(text) {
@@ -62,6 +62,7 @@ export function equationBoxes({ chars, viewBox }, id) {
       .map((g) => g.c)
       .join('');
     if (/(?:eq(?:uation)?s?\.?|式|see|fig\.?)$/i.test(left)) continue;
+    if (!left || (!/[=∑±≈≥≤∫∏∝→≠×+∂∇∞∈−≡√]/u.test(left) && !/[α-ωΑ-Ω]/u.test(left))) continue;
     if (same(before) && c.rect[0] - before.rect[2] < 12 && !/[=∑±≈≥≤∫∏∝]/u.test(left)) continue;
     found.push({ x: c.rect[0], y: (c.rect[1] + c.rect[3]) / 2 });
   }

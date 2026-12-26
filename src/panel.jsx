@@ -1,5 +1,8 @@
 import { useState, useRef, useEffect, useLayoutEffect } from 'preact/hooks';
 import { productName } from './brand.js';
+import { researchTask } from './research.js';
+import { duty, modelKey, modelLabel, preview, compareReplies, diagnose } from './routing.js';
+import { Columns2, Eye } from 'lucide-preact';
 import {
   ArrowUp,
   ArrowDown,
@@ -123,6 +126,7 @@ export function Panel({ ctl, ctx, side, event }) {
     [manual, B] = useState(null),
     [agent, G] = useState('ask');
   const entry = useRef(),
+    draftRevision = useRef(0),
     followBottom = useRef(true),
     [away, setAway] = useState(false),
     scroll = useRef(),
@@ -131,6 +135,26 @@ export function Panel({ ctl, ctx, side, event }) {
     info = useRef();
   const profile = active(cfg),
     list = row.messages;
+  const [comparison, compare] = useState(''),
+    [optionsShown, showOptions] = useState(false),
+    [commandQuery, filterCommands] = useState(''),
+    [preflight, showPreview] = useState(null);
+  const previewResolve = useRef();
+  function confirmPayload(messages, profiles, source, signal) {
+    return new Promise((resolve) => {
+      const end = (accept) => {
+        signal.removeEventListener('abort', cancel);
+        previewResolve.current = null;
+        showPreview(null);
+        resolve(accept);
+      };
+      const cancel = () => end(false);
+      if (signal.aborted) return cancel();
+      signal.addEventListener('abort', cancel, { once: true });
+      previewResolve.current = end;
+      showPreview({ messages, source, profiles });
+    });
+  }
   const [codexInfo, setCodexInfo] = useState(null);
   const [usage, setUsage] = useState(null),
     marks = useMarks();
@@ -172,6 +196,8 @@ export function Panel({ ctl, ctx, side, event }) {
     U(false);
   }
   function fresh() {
+    compare('');
+    showOptions(false);
     setTab('chat');
     clearContextJobs(ctx.key);
     setResume(null);
@@ -187,6 +213,7 @@ export function Panel({ ctl, ctx, side, event }) {
     notify('');
   }
   const cmd = (id) => cfg.commands.find((x) => x.id === id);
+  const changed = (now = current(win)) => now.key !== ctx.key || now.tabID !== ctx.tabID;
   useLayoutEffect(
     () =>
       onHistoryReset(() => {
@@ -276,6 +303,7 @@ export function Panel({ ctl, ctx, side, event }) {
       prompt: data.prompt,
       profileId: data.profileId,
       usage: data.usage,
+      compared: data.compared,
       effort: data.effort,
       refs: citedRefs(material.refs, body),
       selection: material.selection,
@@ -287,13 +315,23 @@ export function Panel({ ctl, ctx, side, event }) {
       title: row.title === '新对话' ? user.text.slice(0, 42) : row.title,
       messages: [...base, user, msg],
     });
-    D('');
+    if (manual) D('');
+    else if (data.draftRevision === draftRevision.current)
+      D((value) => (value === data.submittedDraft ? '' : value));
     pos.current = 0;
     B(null);
     if (rows && !rows.length) notify('返回格式不符合要求，已保留原始回复。');
   }
-  async function run(id = '', question = draft, selection = sel, retry = false, override) {
+  async function run(
+    id = '',
+    question = draft,
+    selection = sel,
+    retry = false,
+    override,
+    alternate = false,
+  ) {
     if (task.current || manual) return;
+    const revision = draftRevision.current;
     setInterrupted(null);
     showSource(null);
     followBottom.current = true;
@@ -301,8 +339,8 @@ export function Panel({ ctl, ctx, side, event }) {
     notify('');
     U(false);
     const cfg = config(),
-      p = { ...withCodexInfo(active(cfg), codexInfo) },
       c = cfg.commands.find((x) => x.id === id);
+    cfg.profiles = cfg.profiles.map((x) => withCodexInfo(x, codexInfo));
     let source =
         override || c?.mode || (['full', 'search', 'collection', 'items'].includes(id) ? id : mode),
       q = question.trim();
@@ -319,15 +357,35 @@ export function Panel({ ctl, ctx, side, event }) {
       entry.current?.focus();
       return;
     }
+    const assignment =
+      agent !== 'web' && !alternate && (id || agent !== 'agent')
+        ? cfg.assignments?.[duty(id, source)]
+        : null;
+    let p, other;
+    try {
+      p = { ...active(assignment ? switchModel(cfg, assignment) : cfg) };
+      if (comparison && !alternate && agent !== 'web')
+        other = { ...active(switchModel(cfg, comparison)) };
+    } catch {
+      return notify('任务模型已变更，请重新配置模型分工或对比模型。');
+    }
+    if (other && modelKey(other) === modelKey(p)) return notify('对比模型需要与任务模型不同。');
+    if (other && required[id]) return notify('标注和标签仅支持单模型，请关闭对比。');
     if (agent !== 'web' && !p.model.trim()) {
       settings();
       return;
     }
     const now = current(win);
-    if (now.key !== ctx.key) {
+    if (changed(now)) {
       ctl.sync();
       return notify('文献已切换，请重新提问。');
     }
+    if (row.key !== now.key) return notify('此对话属于另一篇文献。请新建对话或切回原文。');
+    const verifySource = () => {
+      if (win.closed || changed()) throw Error('文献或标签页已切换，已取消发送。');
+    };
+    p.verifySource = verifySource;
+    if (other) other.verifySource = verifySource;
     if (!id && agent === 'agent' && !retry) {
       const controller = new win.AbortController();
       task.current = controller;
@@ -343,7 +401,7 @@ export function Panel({ ctl, ctx, side, event }) {
         task.current = null;
         P(null);
       }
-      if (controller.signal.aborted || current(win).key !== ctx.key) return;
+      if (controller.signal.aborted || changed()) return;
       const action = cmd(chosen);
       if (
         !win.confirm(
@@ -353,14 +411,13 @@ export function Panel({ ctl, ctx, side, event }) {
         return;
       return run(chosen, q, selection);
     }
-    if (row.key !== now.key && source !== 'chat')
-      return notify('此对话属于另一篇文献。请新建对话或切回原文。');
     if (source === 'selection' && !selection) {
       if (q && id === 'translate') source = 'chat';
       else return notify('请在 PDF 选文菜单中选择命令。');
     }
     if (source === 'image' && agent === 'web') return notify('网页中转不支持图片。');
-    if (source === 'image' && isCLI(p)) return notify('本地 CLI 仅支持文字。请切换到支持图片的 API。');
+    if (source === 'image' && (isCLI(p) || (other && isCLI(other))))
+      return notify('本地 CLI 仅支持文字。请切换到支持图片的 API。');
     const range = source === 'range' ? win.prompt('输入 PDF 页码（从 1 开始）', '1-3') : null;
     if (source === 'range' && !range) return;
     if (
@@ -368,7 +425,13 @@ export function Panel({ ctl, ctx, side, event }) {
       !win.confirm('将按问题检索当前分类的题名与摘要，发送相关条目的信息，继续吗？')
     )
       return;
-    let instruction = [c?.prompt, id === 'fill' ? cfg.template : null, q, required[id]]
+    let instruction = [
+      c?.prompt,
+      id === 'fill' ? cfg.template : null,
+      q.startsWith('仅展开以下章节') ? '' : researchTask(id),
+      q,
+      required[id],
+    ]
       .filter(Boolean)
       .join('\n');
     const ctlr = new win.AbortController(),
@@ -387,6 +450,11 @@ export function Panel({ ctl, ctx, side, event }) {
     }
     restartTimeout();
     try {
+      if (other?.provider === 'codex') {
+        const route = await currentRoute();
+        other.expectedRoute = JSON.stringify(route);
+        other.detectedModel = route.model;
+      }
       if (agent !== 'web' && p.provider === 'codex') {
         const route = await currentRoute();
         p.expectedRoute = JSON.stringify(route);
@@ -394,7 +462,20 @@ export function Panel({ ctl, ctx, side, event }) {
         p.detectedModel = detectedModel;
         if (signal.aborted) return;
       }
-      const options = agent === 'web' ? { ...cfg, profiles: [{ ...p, embedding: '' }] } : cfg;
+      const routed = modelKey(p) !== modelKey(active(cfg));
+      const options = {
+        ...cfg,
+        active: p.id,
+        profiles: [agent === 'web' ? { ...p, embedding: '' } : p],
+      };
+      if (
+        agent !== 'web' &&
+        p.embedding &&
+        ['follow', 'search'].includes(source) &&
+        !win.confirm(`向量检索将问题与候选原文片段发送至 ${p.name} · ${p.embedding}，继续吗？`)
+      )
+        return;
+      if (signal.aborted) return;
       const material = await collect(
         now,
         source === 'follow' ? 'search' : source,
@@ -407,6 +488,9 @@ export function Panel({ ctl, ctx, side, event }) {
         signal,
         [
           'analyze',
+          'novelty',
+          'ideas',
+          'slides',
           'reviewer',
           'matrix',
           'compare',
@@ -419,6 +503,11 @@ export function Panel({ ctl, ctx, side, event }) {
         ].includes(id),
       );
       if (signal.aborted) return;
+      const ref = material.refs.length === 1 ? material.refs[0] : null;
+      if (ref?.pdf || (ref && now.reader && source === 'chat')) {
+        p.metricPaper = { library: ref.library, key: ref.pdf || ref.key };
+        if (other) other.metricPaper = p.metricPaper;
+      }
       if (source === 'image' || source === 'library') {
         const target =
           agent === 'web'
@@ -449,8 +538,29 @@ export function Panel({ ctl, ctx, side, event }) {
         });
         if (signal.aborted) return;
         const done = plan.notes.length;
+        if ((cfg.confirmSend || routed || alternate) && done < parts.length) {
+          clearTimeout(timeout);
+          const messages = [
+            { role: 'system', content: makeMessages(cfg, [], instruction, { text: '' })[0].content },
+            ...parts
+              .slice(done)
+              .map((text, i) => ({ role: 'user', content: `第 ${i + 1 + done} 段\n${text}` })),
+          ];
+          if (
+            !(await confirmPayload(
+              messages,
+              [p],
+              `分段材料 · ${parts.length - done} 段 · 最终任务：${instruction}`,
+              signal,
+            )) ||
+            signal.aborted
+          )
+            return;
+          if (changed()) throw Error('文献已切换，已取消发送。');
+          restartTimeout();
+        }
         const approved = win.confirm(
-          `全文超过 ${cfg.budget.toLocaleString()} 字符，共 ${parts.length} 段。${done ? `已完成 ${done} 段，跳过已完成的部分。` : ''}将发送至 ${p.model === 'auto' ? detectedModel || p.name : p.model}，含最终汇总还需 ${parts.length + 1 - done} 次模型请求，可能额外计费。继续吗？`,
+          `全文超过 ${cfg.budget.toLocaleString()} 字符，共 ${parts.length} 段。${done ? `已完成 ${done} 段，跳过已完成的部分。` : ''}分段发送至 ${modelLabel(p)}，含最终汇总还需 ${parts.length + 1 - done + (other ? 1 : 0)} 次模型请求。${other ? `最终汇总还将发送到 ${modelLabel(other)}，发送前再次确认。` : ''}可能额外计费。继续吗？`,
         );
         if (!approved || signal.aborted) return;
         job = plan;
@@ -492,6 +602,8 @@ export function Panel({ ctl, ctx, side, event }) {
               continue;
             r.fragments ||= {};
             r.fragments[k] = v;
+            const page = Number(k.split('#')[0]);
+            if (r.sentPages && !r.sentPages.includes(page)) r.sentPages.push(page);
             lines.push(`[${i + 1}:${k}] ${v}`);
           }
         });
@@ -529,13 +641,27 @@ export function Panel({ ctl, ctx, side, event }) {
         material,
       );
       const data = {
+        submittedDraft: !retry && question === draft ? draft : null,
+        draftRevision: revision,
         user,
         base,
         material,
         type: id,
-        model: agent === 'web' ? '网页 AI' : p.model === 'auto' ? detectedModel || p.name : p.model,
+        model:
+          agent === 'web'
+            ? '网页 AI'
+            : other
+              ? '双模型对比'
+              : p.model === 'auto'
+                ? detectedModel || p.name
+                : p.model,
         commandName: c?.name || '问答',
-        prompt: { task: instruction, system: messages[0].content, history: messages.length - 2 },
+        prompt: {
+          task: instruction,
+          system: messages[0].content,
+          history: messages.length - 2,
+          compressed: messages.slice(1, -1).some((x) => x.content.includes('〔已压缩历史〕')),
+        },
       };
       if (agent === 'web') {
         if (
@@ -543,12 +669,23 @@ export function Panel({ ctl, ctx, side, event }) {
             '将本次提问、材料和对话上下文复制到系统剪贴板？请自行粘贴到可信网页，取得回复后回到这里。',
           )
         ) {
+          verifySource();
           copy(messages.map((m) => m.role + ': ' + m.content).join('\n\n'));
           record({ question: true });
           B(data);
           D('');
         }
         return;
+      }
+      if (other || routed || cfg.confirmSend || alternate) {
+        clearTimeout(timeout);
+        P({ state: '等待确认…' });
+        if (
+          !(await confirmPayload(messages, other ? [p, other] : [p], user.source, signal)) ||
+          signal.aborted
+        )
+          return;
+        if (changed()) throw Error('文献已切换，已取消发送。');
       }
       restartTimeout();
       data.profileId = p.id;
@@ -567,6 +704,13 @@ export function Panel({ ctl, ctx, side, event }) {
       p.onUsage = (u) => {
         data.usage = u;
       };
+      if (other) {
+        data.compared = [p, other].map((target) => ({ name: modelLabel(target) }));
+        for (const [i, target] of [p, other].entries())
+          target.onUsage = (u) => {
+            data.compared[i].usage = u;
+          };
+      }
       P({
         progress: job ? [job.count, job.count + 1] : null,
         state: material.segmented
@@ -577,15 +721,23 @@ export function Panel({ ctl, ctx, side, event }) {
         user,
       });
       let lastPaint = 0;
-      record({ question: true });
-      const answer = await request(p, secret(p), messages, signal, (text) => {
-        const now = Date.now();
-        if (!signal.aborted && now - lastPaint >= 60) {
-          lastPaint = now;
-          setUsage((u) => (u?.estimated ? { ...initial, output: estimate(text) } : u));
-          P({ user, text, refs: material.refs });
-        }
-      }).catch((e) => {
+      verifySource();
+      record({ question: true, paper: p.metricPaper });
+      const partial = ['', ''];
+      const send = (target, i = 0) =>
+        request(target, secret(target), messages, signal, (text) => {
+          partial[i] = text;
+          const now = Date.now();
+          if (!signal.aborted && now - lastPaint >= 60) {
+            lastPaint = now;
+            const visible = other
+              ? `## A · ${modelLabel(p)}\n${partial[0] || '…'}\n\n## B · ${modelLabel(other)}\n${partial[1] || '…'}`
+              : text;
+            setUsage((u) => (u?.estimated ? { ...initial, output: estimate(visible) } : u));
+            P({ user, text: visible, refs: material.refs });
+          }
+        });
+      const answer = await (other ? compareReplies([p, other], send) : send(p)).catch((e) => {
         if (e.partial && !signal.aborted) {
           setInterrupted({
             text: e.partial,
@@ -598,6 +750,7 @@ export function Panel({ ctl, ctx, side, event }) {
       });
       if (answer === null) return;
       if (!signal.aborted) {
+        verifySource();
         finish(data, answer);
         if (job) {
           removeJob(job);
@@ -605,6 +758,12 @@ export function Panel({ ctl, ctx, side, event }) {
         }
       }
     } catch (e) {
+      if (!signal.aborted && !job)
+        setInterrupted({
+          text: '',
+          reason: e.message + ' · ' + diagnose(e.message),
+          args: [id, question, selection, retry, source],
+        });
       notify(timed ? '响应超时' : signal.aborted ? '已停止' : e.message || String(e));
     } finally {
       if (job) setResume(recentJob(ctx.key) || null);
@@ -828,6 +987,7 @@ export function Panel({ ctl, ctx, side, event }) {
         rows={1}
         value={draft}
         onInput={(e) => {
+          draftRevision.current++;
           D(e.currentTarget.value);
           pos.current = 0;
         }}
@@ -840,16 +1000,38 @@ export function Panel({ ctl, ctx, side, event }) {
   );
   return (
     <div
-      class={'lens ' + (side ? 'side' : 'floating') + ' ' + cfg.theme + ' ' + cfg.paper}
+      class={
+        'lens ' +
+        (side ? 'side' : 'floating') +
+        ' ' +
+        cfg.theme +
+        ' ' +
+        cfg.paper +
+        (view !== 'chat' || preflight ? ' has-panel' : '') +
+        (citation ? ' has-source' : '') +
+        (menu ? ' has-menu' : '')
+      }
       style={{ '--size': cfg.size + 'px' }}
     >
       {view === 'shelf' ? (
         <Shelf win={win} items={marks} back={open} open={ctl.openReader} act={act} />
       ) : view === 'insights' ? (
-        <Insights win={win} back={open} act={act} bookmarks={marks} />
+        <Insights
+          win={win}
+          back={open}
+          act={act}
+          bookmarks={marks}
+          expand={() => ctl.expand('insights')}
+        />
       ) : view === 'settings' ? (
         <Settings
           win={win}
+          expand={() => {
+            if (win.confirm('独立窗口使用已保存的配置，放弃当前未保存的修改？')) {
+              open();
+              ctl.expand('settings');
+            }
+          }}
           back={open}
           startCommand={start}
           saved={(next) => {
@@ -920,9 +1102,9 @@ export function Panel({ ctl, ctx, side, event }) {
               act={act}
               notify={notify}
               showSource={showSource}
-              run={(id) => {
+              run={(id, focus = '') => {
                 setTab('chat');
-                run(id);
+                run(id, focus);
               }}
               ask={(q) => {
                 setTab('chat');
@@ -994,12 +1176,7 @@ export function Panel({ ctl, ctx, side, event }) {
                             text,
                             model: m.model,
                             source: '回答选段',
-                            refs: (m.refs || []).map(({ library, key, pdf, title }) => ({
-                              library,
-                              key,
-                              pdf,
-                              title,
-                            })),
+                            refs: citedRefs(m.refs || [], text),
                           },
                           '',
                           text,
@@ -1080,7 +1257,7 @@ export function Panel({ ctl, ctx, side, event }) {
                 {interrupted && (
                   <article class="interrupted">
                     <div class="line">
-                      <b role="alert">回答不完整 · 未保存</b>
+                      <b role="alert">{interrupted.text ? '回答不完整 · 未保存' : '请求未完成'}</b>
                       <span class="spacer" />
                       <Icon
                         icon={ClipboardCopy}
@@ -1095,6 +1272,11 @@ export function Panel({ ctl, ctx, side, event }) {
                       <button class="link" onClick={() => run(...interrupted.args)}>
                         <RotateCcw size={14} />
                         重新请求
+                      </button>
+                    )}
+                    {cfg.profiles.length > 1 && (
+                      <button class="link" onClick={() => run(...interrupted.args, true)}>
+                        使用当前所选模型重试
                       </button>
                     )}
                   </article>
@@ -1142,31 +1324,61 @@ export function Panel({ ctl, ctx, side, event }) {
           )}
           {menu && (
             <div class="popup scroll">
-              {cfg.commands.map((c) => (
-                <button
-                  disabled={locked}
-                  title={c.prompt}
-                  onClick={() => run(c.id)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    settings(c.id);
-                  }}
-                >
-                  <span>{c.name}</span>
-                  <small>{modes[c.mode]}</small>
-                </button>
-              ))}
+              <input
+                type="search"
+                placeholder="搜索快捷命令"
+                value={commandQuery}
+                onInput={(e) => filterCommands(e.currentTarget.value)}
+              />
+              {cfg.commands
+                .filter((c) => (c.name + c.prompt).toLowerCase().includes(commandQuery.toLowerCase()))
+                .map((c) => (
+                  <button
+                    disabled={locked}
+                    title={c.prompt}
+                    onClick={() => run(c.id)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      settings(c.id);
+                    }}
+                  >
+                    <span>{c.name}</span>
+                    <small>{modes[c.mode]}</small>
+                  </button>
+                ))}
             </div>
           )}
           {side && tab !== 'chat' ? null : side ? (
             <div class="bottom">
+              {row.key !== ctx.key && (
+                <div class="line foreign-thread">
+                  <small>其他文献的历史对话 · 只读</small>
+                  <span class="spacer" />
+                  <button class="link" onClick={fresh}>
+                    新对话
+                  </button>
+                </div>
+              )}
               <div class="line quick">
-                <button disabled={locked} onClick={() => U(menu ? false : 'commands')}>
+                <button
+                  disabled={locked}
+                  onClick={() => {
+                    filterCommands('');
+                    U(menu ? false : 'commands');
+                  }}
+                >
                   <WandSparkles size={14} />
                   快捷命令
                   <ChevronUp size={12} />
                 </button>
                 <span class="spacer" />
+                <Icon
+                  title="模型对比与发送预览"
+                  icon={Columns2}
+                  cls={comparison || optionsShown ? 'chosen' : ''}
+                  disabled={locked}
+                  action={() => showOptions(!optionsShown)}
+                />
                 <Icon
                   icon={NotebookPen}
                   title="整段对话保存为笔记"
@@ -1190,6 +1402,46 @@ export function Panel({ ctl, ctx, side, event }) {
                 />
                 <Icon title="历史对话" icon={Clock} disabled={locked} action={() => V('history')} />
               </div>
+              {optionsShown && (
+                <div class="model-options">
+                  <div class="line">
+                    <Select
+                      label="对比模型"
+                      value={comparison}
+                      options={[
+                        ['', '单模型'],
+                        ...modelEntries(cfg.profiles.map((q) => withCodexInfo(q, codexInfo))),
+                      ]}
+                      onChange={compare}
+                    />
+                    <Icon
+                      title="关闭对比"
+                      icon={X}
+                      action={() => {
+                        compare('');
+                        showOptions(false);
+                      }}
+                    />
+                  </div>
+                  <label class="checkbox">
+                    <input
+                      type="checkbox"
+                      checked={!!cfg.confirmSend}
+                      onChange={(e) => {
+                        const next = { ...config(), confirmSend: e.currentTarget.checked };
+                        saveConfig(next);
+                        C(next);
+                      }}
+                    />
+                    发送前预览
+                  </label>
+                </div>
+              )}
+              {comparison && !optionsShown && (
+                <button class="link" onClick={() => showOptions(true)}>
+                  双模型对比已开启
+                </button>
+              )}
               {input}
               <div class="picker">{modelPicker()}</div>
             </div>
@@ -1225,6 +1477,57 @@ export function Panel({ ctl, ctx, side, event }) {
         <button class="status" role="status" onClick={() => notify('')}>
           {status}
         </button>
+      )}
+      {preflight && (
+        <section class="preflight" role="dialog" aria-label="发送预览">
+          <header>
+            <Eye size={15} />
+            <b>发送预览</b>
+            <span class="spacer" />
+            <Icon icon={X} title="取消发送" action={() => previewResolve.current?.(false)} />
+          </header>
+          <main class="scroll">
+            {preflight.profiles.map((target) => (
+              <div class="dispatch" key={modelKey(target)}>
+                {preview(target, preflight.messages, preflight.source, cfg.expectedOutput)}
+              </div>
+            ))}
+            {preflight.messages.map((message, i) => (
+              <details key={i}>
+                <summary>
+                  {!i
+                    ? '系统提示'
+                    : preflight.source.startsWith('分段材料')
+                      ? message.content.split('\n', 1)[0]
+                      : i === preflight.messages.length - 1
+                        ? '问题与材料'
+                        : `历史 ${i} · ${message.role === 'user' ? '提问' : '回复'}`}
+                </summary>
+                <div>
+                  {typeof message.content === 'string'
+                    ? message.content
+                    : message.content.map(
+                        (x, k) =>
+                          x.text || (
+                            <img
+                              key={k}
+                              alt="本页截图"
+                              style={{ width: '100%' }}
+                              src={x.image_url?.url}
+                            />
+                          ),
+                      )}
+                </div>
+              </details>
+            ))}
+          </main>
+          <footer>
+            <button onClick={() => previewResolve.current?.(false)}>取消</button>
+            <button class="primary" onClick={() => previewResolve.current?.(true)}>
+              确认发送 · {preflight.profiles.length} 个模型
+            </button>
+          </footer>
+        </section>
       )}
     </div>
   );

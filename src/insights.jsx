@@ -4,9 +4,19 @@ import { Icon } from './settings.jsx';
 import { effortNames, effortsFor } from './codex.js';
 import { makeMessages } from './core.js';
 import { estimate, report, calendar, dateKey, paperStats } from './usage.js';
-import { getDays, clearMetrics, isTracking, setTracking, pdfInventory } from './metrics.js';
+import {
+  getDays,
+  clearMetrics,
+  isTracking,
+  setTracking,
+  pdfInventory,
+  metricsIssue,
+} from './metrics.js';
 import { folders } from './bookmarks.js';
 import { go } from './zotero.js';
+import { Reports } from './reports.jsx';
+import { metricVersion, retention } from './metrics.js';
+import { ExternalLink } from 'lucide-preact';
 
 const num = (n) => Number(n || 0).toLocaleString('en-US');
 const duration = (s) =>
@@ -355,7 +365,9 @@ function Details({ day, field, close, act }) {
           <button
             class="line"
             key={p.library + ':' + p.key}
-            onClick={() => act(() => go({ ...p, pdf: p.key }, 1))}
+            onClick={(e) =>
+              act(() => go({ ...p, pdf: p.key }, 1, e.currentTarget.ownerDocument.defaultView))
+            }
           >
             <span class="truncate">{paperTitle(p)}</span>
             <span class="spacer" />
@@ -388,7 +400,9 @@ function Ranking({ papers, act }) {
           class="rank-line"
           key={p.library + ':' + p.key}
           title={paperTitle(p)}
-          onClick={() => act(() => go({ ...p, pdf: p.key }, 1))}
+          onClick={(e) =>
+            act(() => go({ ...p, pdf: p.key }, 1, e.currentTarget.ownerDocument.defaultView))
+          }
         >
           <em>{String(i + 1).padStart(2, '0')}</em>
           <div>
@@ -412,7 +426,7 @@ function Ranking({ papers, act }) {
     </section>
   );
 }
-export function Insights({ win, back, act, bookmarks }) {
+export function Insights({ win, back, act, bookmarks, expand }) {
   const [tab, T] = useState('read'),
     [, refresh] = useState(0),
     [selected, D] = useState(''),
@@ -422,7 +436,15 @@ export function Insights({ win, back, act, bookmarks }) {
   const redraw = () => refresh((n) => n + 1),
     tracking = isTracking();
   useEffect(() => {
-    const timer = setInterval(redraw, 5000);
+    let last = metricVersion(),
+      date = dateKey();
+    const timer = setInterval(() => {
+      if (last !== metricVersion() || date !== dateKey()) {
+        last = metricVersion();
+        date = dateKey();
+        redraw();
+      }
+    }, 5000);
     return () => clearInterval(timer);
   }, []);
   useEffect(() => {
@@ -439,7 +461,8 @@ export function Insights({ win, back, act, bookmarks }) {
       live = false;
     };
   }, [reload]);
-  const r = report(getDays()),
+  const version = metricVersion(),
+    r = useMemo(() => report(getDays()), [version, dateKey(), reload]),
     { totals: t, series, models, week, weekSeconds: s } = r;
   const library = useMemo(
     () => inventory && paperStats(inventory, r.papers),
@@ -458,6 +481,7 @@ export function Insights({ win, back, act, bookmarks }) {
           <Icon icon={ChevronLeft} title="返回" action={back} />
           <b>统计</b>
           <span class="spacer" />
+          {expand && <Icon icon={ExternalLink} title="独立统计窗口" action={expand} />}
           <Icon icon={CircleHelp} title="统计口径" action={() => H(!help)} />
           <Icon icon={RefreshCw} title="刷新统计" action={() => R((n) => n + 1)} />
           <Icon
@@ -478,6 +502,7 @@ export function Insights({ win, back, act, bookmarks }) {
           <input
             type="checkbox"
             aria-label="记录统计"
+            disabled={!!metricsIssue()}
             checked={tracking}
             onChange={(e) => {
               const on = e.currentTarget.checked;
@@ -495,6 +520,7 @@ export function Insights({ win, back, act, bookmarks }) {
           ['read', '阅读'],
           ['chat', '对话'],
           ['token', 'Token'],
+          ['reports', '报告'],
         ].map(([key, name]) => (
           <button
             key={key}
@@ -509,152 +535,168 @@ export function Insights({ win, back, act, bookmarks }) {
         ))}
       </nav>
       <main class="scroll insights-body" key={tab}>
+        {metricsIssue() && (
+          <small class="stats-help" role="alert">
+            {metricsIssue()}
+          </small>
+        )}
         {help && (
           <small class="stats-help">
-            统计范围为最近 182 天。周一开始，本周与完整上周比较。阅读仅计前台
+            保留 {retention()} 天，热力图显示 26 周。周一开始，本周与完整上周比较。阅读仅计前台
             PDF，两分钟无操作后暂停；已读表示有阅读记录，并非读完。对话按提交和完成分别计数。Token
             包含成功的分段请求，估算不等于账单。
           </small>
         )}
-        {tab === 'read' ? (
-          <>
-            <div class="line">
-              <b>本周阅读</b>
-              <span class="spacer" />
-              <small>
-                {shortDate(week[0].key)} 至 {shortDate(week[6].key)}
-              </small>
-            </div>
-            <div class="stat-hero" title={duration(s)}>
-              {s > 0 && s < 60 ? (
-                <>
-                  {s}
-                  <em>s</em>
-                </>
-              ) : (
-                <>
-                  {Math.floor(s / 3600)}
-                  <em>h</em>
-                  {Math.floor((s % 3600) / 60)}
-                  <em>m</em>
-                </>
-              )}
-            </div>
-            <small>
-              本周 {week.filter((d) => d.seconds).length} 天有阅读 · 较上周{' '}
-              {diff(s - r.lastSeconds, shortTime)}
-            </small>
-            <Week r={r} pick={pick} selected={selected} />
-            <Columns
-              items={[
-                ['文献数量', count, '带 PDF 的文献'],
-                [
-                  '已读数量',
-                  library ? library.rank.length : count,
-                  library?.count ? '已读覆盖 ' + percent(library.rank.length, library.count) : '',
-                ],
-              ]}
-            />
-          </>
-        ) : tab === 'chat' ? (
-          <>
-            <div class="line">
-              <b>累计消息</b>
-              <span class="spacer" />
-              <small>近 26 周</small>
-            </div>
-            <div class="stat-hero">{num(t.messages)}</div>
-            <small>本周较上周 {diff(r.weekMessages - r.lastMessages)}</small>
-            <Split first={t.questions} total={t.messages} />
-            <Columns
-              items={[
-                ['用户提问', num(t.questions), '', 'tone-one'],
-                ['助手回复', num(t.replies), '', 'tone-two'],
-                ['本周消息', num(r.weekMessages)],
-              ]}
-            />
-          </>
+        {tab === 'reports' ? (
+          <Reports win={win} inventory={inventory} version={version} act={act} refresh={redraw} />
         ) : (
           <>
-            <div class="line">
-              <b>累计 Token</b>
-              <span class="spacer" />
-              <small>近 26 周{estimated ? ' · 含估算' : ''}</small>
-            </div>
-            <div class="stat-hero" title={num(t.total)}>
-              {compact(t.total)}
-            </div>
-            <small>
-              本周 {compact(r.weekTokens)} · 较上周 {diff(r.weekTokens - r.lastTokens, compact)}
-            </small>
-            <Split first={t.input} total={t.total} />
-            <Columns
-              items={[
-                ['输入', compact(t.input), t.total ? '占 ' + percent(t.input, t.total) : '', 'tone-one'],
-                [
-                  '输出',
-                  compact(t.output),
-                  t.total ? '占 ' + percent(t.output, t.total) : '',
-                  'tone-two',
-                ],
-              ]}
-            />
-          </>
-        )}
-        <Heatmap series={series} field={field} label={labels[tab]} selected={selected} pick={pick} />
-        {selectedDay && <Details day={selectedDay} field={field} close={() => D('')} act={act} />}
-        {tab === 'read' ? (
-          <>
-            <small>
-              累计 {duration(t.seconds)} · 连续阅读 {r.streak} 天
-            </small>
-            <Ranking papers={library ? library.rank : r.papers} act={act} />
-          </>
-        ) : tab === 'chat' ? (
-          <section class="chart-section">
-            <b>书签与摘录</b>
-            <Columns
-              items={[
-                ['书签数', bookmarks.length],
-                ['文件夹', folders(bookmarks).length],
-                [
-                  '本周新增',
-                  bookmarks.filter((b) => {
-                    const key = dateKey(new Date(b.saved));
-                    return key >= week[0].key && key <= series.at(-1).key;
-                  }).length,
-                ],
-              ]}
-            />
-          </section>
-        ) : (
-          <>
-            <Trend series={series} pick={pick} selected={selected} />
-            <section class="chart-section">
-              <div class="line">
-                <b>按模型</b>
-                <span class="spacer" />
-                <small>{num(models.reduce((n, m) => n + m.calls, 0))} 次请求</small>
-              </div>
-              {models.map((m) => (
-                <div class="model-row" key={m.name}>
-                  <div class="line">
-                    <b class="truncate" title={m.name}>
-                      {m.name}
-                    </b>
-                    <span class="spacer" />
-                    {num(m.input + m.output)}
-                  </div>
+            {tab === 'read' ? (
+              <>
+                <div class="line">
+                  <b>本周阅读</b>
+                  <span class="spacer" />
                   <small>
-                    {m.calls} 次 · 输入 {num(m.input)} · 输出 {num(m.output)}
-                    {m.reasoning ? ' · 推理 ' + num(m.reasoning) : ''}
-                    {m.estimated ? ' · 含估算' : ''}
+                    {shortDate(week[0].key)} 至 {shortDate(week[6].key)}
                   </small>
                 </div>
-              ))}
-              {!models.length && <small>暂无模型用量</small>}
-              {!!estimated && <small>{estimated} 次请求含估算值 · 非计费数据</small>}
-            </section>
+                <div class="stat-hero" title={duration(s)}>
+                  {s > 0 && s < 60 ? (
+                    <>
+                      {s}
+                      <em>s</em>
+                    </>
+                  ) : (
+                    <>
+                      {Math.floor(s / 3600)}
+                      <em>h</em>
+                      {Math.floor((s % 3600) / 60)}
+                      <em>m</em>
+                    </>
+                  )}
+                </div>
+                <small>
+                  本周 {week.filter((d) => d.seconds).length} 天有阅读 · 较上周{' '}
+                  {diff(s - r.lastSeconds, shortTime)}
+                </small>
+                <Week r={r} pick={pick} selected={selected} />
+                <Columns
+                  items={[
+                    ['文献数量', count, '带 PDF 的文献'],
+                    [
+                      '已读数量',
+                      library ? library.rank.length : count,
+                      library?.count ? '已读覆盖 ' + percent(library.rank.length, library.count) : '',
+                    ],
+                  ]}
+                />
+              </>
+            ) : tab === 'chat' ? (
+              <>
+                <div class="line">
+                  <b>累计消息</b>
+                  <span class="spacer" />
+                  <small>近 26 周</small>
+                </div>
+                <div class="stat-hero">{num(t.messages)}</div>
+                <small>本周较上周 {diff(r.weekMessages - r.lastMessages)}</small>
+                <Split first={t.questions} total={t.messages} />
+                <Columns
+                  items={[
+                    ['用户提问', num(t.questions), '', 'tone-one'],
+                    ['助手回复', num(t.replies), '', 'tone-two'],
+                    ['本周消息', num(r.weekMessages)],
+                  ]}
+                />
+              </>
+            ) : (
+              <>
+                <div class="line">
+                  <b>累计 Token</b>
+                  <span class="spacer" />
+                  <small>近 26 周{estimated ? ' · 含估算' : ''}</small>
+                </div>
+                <div class="stat-hero" title={num(t.total)}>
+                  {compact(t.total)}
+                </div>
+                <small>
+                  本周 {compact(r.weekTokens)} · 较上周 {diff(r.weekTokens - r.lastTokens, compact)}
+                </small>
+                <Split first={t.input} total={t.total} />
+                <Columns
+                  items={[
+                    [
+                      '输入',
+                      compact(t.input),
+                      t.total ? '占 ' + percent(t.input, t.total) : '',
+                      'tone-one',
+                    ],
+                    [
+                      '输出',
+                      compact(t.output),
+                      t.total ? '占 ' + percent(t.output, t.total) : '',
+                      'tone-two',
+                    ],
+                  ]}
+                />
+              </>
+            )}
+            <Heatmap series={series} field={field} label={labels[tab]} selected={selected} pick={pick} />
+            {selectedDay && <Details day={selectedDay} field={field} close={() => D('')} act={act} />}
+            {tab === 'read' ? (
+              <>
+                <small>
+                  累计 {duration(t.seconds)} · 连续阅读 {r.streak} 天
+                </small>
+                <Ranking papers={library ? library.rank : r.papers} act={act} />
+              </>
+            ) : tab === 'chat' ? (
+              <section class="chart-section">
+                <b>书签与摘录</b>
+                <Columns
+                  items={[
+                    ['书签数', bookmarks.length],
+                    ['文件夹', folders(bookmarks).length],
+                    [
+                      '本周新增',
+                      bookmarks.filter((b) => {
+                        const key = dateKey(new Date(b.saved));
+                        return key >= week[0].key && key <= series.at(-1).key;
+                      }).length,
+                    ],
+                  ]}
+                />
+              </section>
+            ) : (
+              <>
+                <Trend series={series} pick={pick} selected={selected} />
+                <section class="chart-section">
+                  <div class="line">
+                    <b>按模型</b>
+                    <span class="spacer" />
+                    <small>{num(models.reduce((n, m) => n + m.calls, 0))} 次请求</small>
+                  </div>
+                  {models.map((m) => (
+                    <div class="model-row" key={m.name}>
+                      <div class="line">
+                        <b class="truncate" title={m.name}>
+                          {m.name}
+                        </b>
+                        <span class="spacer" />
+                        {num(m.input + m.output)}
+                      </div>
+                      <small>
+                        {m.calls} 次 · 输入 {num(m.input)} · 输出 {num(m.output)}
+                        {m.reasoning ? ' · 推理 ' + num(m.reasoning) : ''}
+                        {m.estimated ? ' · 含估算' : ''}
+                      </small>
+                    </div>
+                  ))}
+                  {!models.length && <small>暂无模型用量</small>}
+                  {!!estimated && <small>{estimated} 次请求含估算值 · 非计费数据</small>}
+                </section>
+              </>
+            )}
           </>
         )}
       </main>

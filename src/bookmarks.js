@@ -1,4 +1,5 @@
 // A bookmark is a self-contained snapshot, independent of chat retention.
+import { initPicker } from './host-compat.js';
 const path = () => PathUtils.join(Zotero.Profile.dir, 'paperrove-bookmarks.json');
 const string = (s, n) => (typeof s === 'string' ? s.slice(0, n) : '');
 const key = (s) => (typeof s === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(s) ? s : '');
@@ -23,6 +24,9 @@ function safeRef(r) {
     pdf: key(r.pdf),
     title: string(r.title, 600),
     fragments,
+    sentPages: Array.isArray(r.sentPages)
+      ? r.sentPages.filter((n) => Number.isInteger(n) && n > 0 && n <= 99999).slice(0, 10000)
+      : undefined,
     totalPages: Number.isSafeInteger(r.totalPages) ? r.totalPages : undefined,
   };
 }
@@ -44,6 +48,10 @@ export function snapshot(m, folder = '', title = '') {
     refs,
     saved: Number.isSafeInteger(m.saved) && m.saved > 0 && m.saved < 8.64e15 ? m.saved : Date.now(),
     progress: Number.isFinite(m.progress) ? Math.max(0, Math.min(1, m.progress)) : 0,
+    anchor:
+      Number.isSafeInteger(m.anchor?.index) && m.anchor.index >= 0 && Number.isFinite(m.anchor.offset)
+        ? { index: m.anchor.index, offset: Math.min(1, Math.max(0, m.anchor.offset)) }
+        : undefined,
   };
 }
 export function parseBackup(data) {
@@ -112,7 +120,7 @@ export async function importMarks(win) {
   const fp = Components.classes['@mozilla.org/filepicker;1'].createInstance(
     Components.interfaces.nsIFilePicker,
   );
-  fp.init(win.browsingContext, '导入 PaperRove 书签', fp.modeOpen);
+  initPicker(fp, win, '导入 PaperRove 书签', fp.modeOpen);
   fp.appendFilter('JSON', '*.json');
   if ((await new Promise((resolve) => fp.open(resolve))) === fp.returnCancel) return false;
   if ((await IOUtils.stat(fp.file.path)).size > 96000000) throw Error('备份文件过大。');

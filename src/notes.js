@@ -1,6 +1,6 @@
 import { marked } from 'marked';
 import { markdownSource } from './core.js';
-import { citationParts, citationLabel, givenSource } from './citations.js';
+import { citationParts, citationLabel, givenSource, invalidCitation } from './citations.js';
 
 export const escapeHTML = (s) =>
   String(s).replace(
@@ -17,6 +17,9 @@ export function noteHTML(text, links = [], refs = []) {
         if (typeof hit === 'string') return escapeHTML(hit);
         const url = links[hit.doc - 1];
         if (!hit.page) return escapeHTML(hit.raw);
+        const ref = refs[hit.doc - 1];
+        if (ref?.sentPages && invalidCitation(ref, hit))
+          return `〔${citationLabel(hit, true)} · ${invalidCitation(ref, hit)}〕`;
         if (hit.page > refs[hit.doc - 1]?.totalPages)
           return `〔${citationLabel(hit, true)} · 页码无效〕`;
         const quote = givenSource(refs[hit.doc - 1], hit);

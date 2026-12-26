@@ -15,6 +15,19 @@ import { productName, readingTitle, readingTitles } from './brand.js';
 import { books, updateBooks, libraryMaterial, bookId } from './library.js';
 import { indexedPages, indexSent, givenSource } from './citations.js';
 import { equationBoxes } from './equations.js';
+import { mediaIndex, symbolMatches } from './research.js';
+import {
+  activeReader,
+  selectedItems,
+  selectedCollection,
+  isLibrary,
+  libraryView,
+  mainWindow,
+  selectLibraryItem,
+  openNote,
+  initPicker,
+  fileName,
+} from './host-compat.js';
 const pref = 'paperLens.settings',
   keys = new Map();
 export const uid = () => Zotero.Utilities.generateObjectKey() + Date.now().toString(36);
@@ -124,7 +137,9 @@ function itemOf(ref) {
   return item;
 }
 export function editor(win) {
-  return [...win.document.querySelectorAll('note-editor')].find(
+  const view = libraryView(win);
+  if (isLibrary(win) && win.ZoteroPane?.getLibraryView && !view) return;
+  return [...(view || win.document).querySelectorAll('note-editor')].find(
     (el) =>
       el.getBoundingClientRect().width &&
       el.getBoundingClientRect().height &&
@@ -133,16 +148,10 @@ export function editor(win) {
 }
 export function current(win) {
   const tabs = win.Zotero_Tabs,
-    reader = tabs
-      ? Zotero.Reader.getByTabID(tabs.selectedID)
-      : Zotero.Reader._readers.find((r) => r._window === win);
-  const lib = !tabs || tabs.selectedType === 'library' || tabs.selectedID === 'zotero-pane';
+    reader = activeReader(win),
+    lib = isLibrary(win);
   const editing = editor(win);
-  let selected = reader
-    ? [Zotero.Items.get(reader.itemID)]
-    : lib
-      ? win.ZoteroPane?.getSelectedItems() || []
-      : [];
+  let selected = reader ? [Zotero.Items.get(reader.itemID)] : selectedItems(win);
   if (!reader && editing && (!tabs || !lib || !selected.length)) selected = [editing._item];
   const refs = selected.filter(Boolean).map(refOf),
     title = refs.length > 1 ? `已选 ${refs.length} 篇文献` : refs[0]?.title || '新对话';
@@ -151,7 +160,7 @@ export function current(win) {
       .map((r) => r.library + '_' + r.key)
       .sort()
       .join(',') || 'blank';
-  return { win, reader, refs, title, key, editing };
+  return { win, reader, refs, title, key, editing, tabID: tabs?.selectedID };
 }
 function info(item) {
   const paper = parentOf(item) || item;
@@ -205,10 +214,73 @@ async function pdfFor(item) {
     .map((id) => Zotero.Items.get(id))
     .find((a) => a.isPDFAttachment());
 }
-function liveReader(id) {
-  return Zotero.Reader?._readers?.find((r) => r.itemID === id && appOf(r)?.pdfDocument);
+function liveReader(id, owner) {
+  const rows =
+    Zotero.Reader?._readers?.filter(
+      (r) => r.itemID === id && appOf(r)?.pdfDocument && !r._window?.closed,
+    ) || [];
+  return (
+    rows.find((r) => r._window === owner && r.tabID === owner?.Zotero_Tabs?.selectedID) ||
+    rows.find((r) => r._window === owner) ||
+    (owner?.ZoteroPane?.getLibraryView ? null : rows[0])
+  );
 }
 const labelCache = new WeakMap();
+const figures = new WeakMap();
+function openPDF(ref) {
+  const pdf = ref?.pdf && Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf);
+  const reader = pdf && !pdf.deleted && liveReader(pdf.id),
+    inside = pdfView(reader)?._iframeWindow,
+    doc = appOf(reader)?.pdfDocument;
+  if (!doc?.getPageData) throw Error('请先打开对应 PDF。');
+  return { pdf, inside, doc };
+}
+export async function mediaRows(ref, term) {
+  const { pdf, doc } = openPDF(ref);
+  if (term) return symbolMatches(await pdfPages(pdf, null, {}), term);
+  if (!figures.has(doc))
+    figures.set(
+      doc,
+      pdfPages(pdf, null, {})
+        .then(mediaIndex)
+        .catch((e) => {
+          figures.delete(doc);
+          throw e;
+        }),
+    );
+  return figures.get(doc);
+}
+export async function previewFigure(ref, hit, signal) {
+  const { doc, inside } = openPDF(ref),
+    cu = Components.utils;
+  const hits = (await mediaRows(ref)).filter((r) => r.kind === hit.kind && r.number === hit.number);
+  if (!hits.length) throw Error('未发现对应图注。');
+  if (hits.length !== 1) return { candidates: hits };
+  const found = hits[0];
+  if (signal.aborted) return;
+  const page = cu.waiveXrays(await doc.getPage(found.page));
+  const base = page.getViewport(cu.cloneInto({ scale: 1 }, inside));
+  const scale = Math.min(2.4, 1450 / base.width, 1900 / base.height);
+  if (!(scale > 0 && Number.isFinite(scale))) throw Error('无法预览此页面。');
+  const viewport = page.getViewport(cu.cloneInto({ scale }, inside)),
+    canvas = inside.document.createElement('canvas');
+  canvas.width = Math.ceil(viewport.width);
+  canvas.height = Math.ceil(viewport.height);
+  const opts = cu.cloneInto({}, inside);
+  opts.viewport = viewport;
+  opts.canvasContext = canvas.getContext('2d');
+  if (signal.aborted) return;
+  const task = page.render(opts),
+    cancel = () => task.cancel();
+  signal.addEventListener('abort', cancel, { once: true });
+  try {
+    await task.promise;
+    return { ...found, image: canvas.toDataURL('image/png') };
+  } finally {
+    signal.removeEventListener('abort', cancel);
+    canvas.width = 0;
+  }
+}
 export async function previewEquation(ref, id, signal) {
   const pdf = ref?.pdf && Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf);
   const reader = pdf && !pdf.deleted && liveReader(pdf.id),
@@ -437,10 +509,10 @@ export async function collect(
     pages = [],
     image,
     missing = [];
-  if (mode === 'chat') return { refs, text: '' };
+  if (mode === 'chat') return { refs: refs.map((r) => ({ ...r, sentPages: [] })), text: '' };
   if (mode === 'library') return checkedLibrary(question, cfg.budget);
   if (mode === 'collection') {
-    const c = ctx.win.ZoteroPane?.getSelectedCollection();
+    const c = selectedCollection(ctx.win);
     if (!c) throw Error('请先在文献库中选择一个分类。');
     refs = c
       .getChildItems()
@@ -566,7 +638,7 @@ export async function collect(
     !useVector && (mode === 'search' || mode === 'collection'),
     sent,
   );
-  if (anchorText) indexSent(refs, sent);
+  indexSent(refs, sent);
   if (['range', 'first', 'page'].includes(mode)) {
     result.incomplete = gaps.length > 0 || missing.length > 0;
     result.coverage = `已取字 ${stats.read}/${stats.total} 页`;
@@ -594,18 +666,23 @@ export async function collect(
     selection: mode === 'selection' ? selection : null,
   };
 }
-export async function locateCitation(ref, hit, active = () => true) {
+export async function locateCitation(ref, hit, active = () => true, owner) {
   const pdf = ref.pdf
     ? Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf)
     : await pdfFor(itemOf(ref));
   if (!pdf?.isPDFAttachment() || pdf.deleted) throw Error('找不到这条引用对应的 PDF 附件。');
   if (!active()) return;
-  let reader = liveReader(pdf.id);
+  const preferred = owner ? mainWindow(owner) : undefined;
+  let reader = liveReader(pdf.id, preferred);
   if (!reader) {
-    reader = await Zotero.Reader.open(pdf.id);
+    reader = await Zotero.Reader.open(
+      pdf.id,
+      undefined,
+      preferred?.ZoteroPane?.getLibraryView ? { window: preferred } : {},
+    );
     for (let i = 0; !reader && i < 40 && active(); i++) {
       await new Promise((resolve) => setTimeout(resolve, 100));
-      reader = liveReader(pdf.id);
+      reader = liveReader(pdf.id, preferred);
     }
   }
   if (!reader) throw Error('阅读器尚未就绪，请稍后重试。');
@@ -639,7 +716,7 @@ export async function locateCitation(ref, hit, active = () => true) {
   }
   if (!active()) return;
   const tabs = reader._window.Zotero_Tabs;
-  if (reader.tabID && tabs.selectedID !== reader.tabID) tabs.select(reader.tabID);
+  if (reader.tabID && tabs && tabs.selectedID !== reader.tabID) tabs.select(reader.tabID);
   reader._window.focus();
   if (found && pageNow(reader) !== n) await reader.navigate({ pageIndex });
   if (active()) await reader.navigate(found ? { position: found.position } : { pageIndex });
@@ -654,12 +731,9 @@ export async function locateCitation(ref, hit, active = () => true) {
     printed: printed !== String(n) ? printed : '',
   };
 }
-export async function go(ref, page) {
-  if (page) return locateCitation(ref, { page });
-  const win = Zotero.getMainWindow();
-  win.focus();
-  win.Zotero_Tabs.select('zotero-pane');
-  return win.ZoteroPane.selectItem(itemOf(ref).id);
+export async function go(ref, page, owner) {
+  if (page) return locateCitation(ref, { page }, undefined, owner);
+  return selectLibraryItem(mainWindow(owner), itemOf(ref).id);
 }
 function linksFor(m) {
   return (m.refs || []).map((r) => {
@@ -719,10 +793,10 @@ export async function appendReading(win, m) {
   await n.saveTx();
   return { library: n.libraryID, key: n.key };
 }
-export function openSavedNote(ref) {
+export function openSavedNote(ref, owner) {
   const note = itemOf(ref);
   if (!note.isNote()) throw Error('原笔记不存在。');
-  return Zotero.Notes.open(note.id, undefined, { openInWindow: true });
+  return openNote(mainWindow(owner), note.id);
 }
 export async function saveNote(win, m, insert = false) {
   if (insert) {
@@ -769,7 +843,7 @@ export async function highlight(win, ref, suggestion, color, selection) {
   const pdf = Zotero.Items.getByLibraryAndKey(ref.library, ref.pdf);
   if (!pdf || pdf.deleted || !pdf.isEditable()) throw Error('附件不可写。');
   const n = suggestion.page,
-    reader = liveReader(pdf.id);
+    reader = liveReader(pdf.id, mainWindow(win));
   let found;
   if (selection && selection.id === pdf.id && selection.position?.rects && selection.sortIndex) {
     found = { text: selection.text, position: selection.position, sortIndex: selection.sortIndex };
@@ -822,8 +896,8 @@ export async function exportText(win, title, text, ext = 'md') {
   const fp = Components.classes['@mozilla.org/filepicker;1'].createInstance(
     Components.interfaces.nsIFilePicker,
   );
-  fp.init(win.browsingContext, '导出 ' + ext, fp.modeSave);
-  fp.defaultString = title.replace(/[/\\:*?"<>|\n]/g, ' ').slice(0, 70) + '.' + ext;
+  initPicker(fp, win, '导出 ' + ext, fp.modeSave);
+  fp.defaultString = fileName(title, ext);
   fp.defaultExtension = ext;
   const code = await new Promise((resolve) => fp.open(resolve));
   if (code === fp.returnCancel) return false;

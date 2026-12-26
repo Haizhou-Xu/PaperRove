@@ -79,23 +79,49 @@ export function indexedPages(pages) {
   });
 }
 export function indexSent(refs, pages) {
-  for (const ref of refs) if (ref.pdf) ref.fragments = {};
+  for (const ref of refs) {
+    ref.sentPages = [];
+    if (ref.pdf) ref.fragments = {};
+  }
+  const sets = refs.map(() => new Set());
   for (const p of pages) {
     const ref = refs[p.i - 1];
+    if (ref && p.n && p.text) sets[p.i - 1].add(p.n);
     if (ref?.pdf && p.n && p.fragment && p.text) ref.fragments[`${p.n}#${p.fragment}`] = p.text;
   }
+  refs.forEach((r, i) => {
+    r.sentPages = [...sets[i]];
+  });
+}
+export function invalidCitation(ref, hit) {
+  if (!ref) return '无来源';
+  if (!hit.page) return '';
+  if (hit.page > ref.totalPages) return '页码无效';
+  if (Array.isArray(ref.sentPages) && !ref.sentPages.includes(hit.page)) return '未提供此页';
+  if (hit.fragment && !givenSource(ref, hit)) return '片段未核实';
+  return '';
+}
+export function selectedMarkdown(range) {
+  const fragment = range.cloneContents();
+  for (const chip of fragment.querySelectorAll('[data-citation]'))
+    chip.replaceWith(chip.dataset.citation);
+  for (const el of fragment.querySelectorAll('br,p,li,h2,h3,h4,tr')) el.after('\n');
+  return fragment.textContent.trim();
 }
 // A history record keeps cited spans only, not an extra copy of the entire PDF.
 export function citedRefs(refs, answer) {
-  const used = citationParts(answer).filter((h) => h.fragment);
+  const hits = citationParts(answer).filter((h) => h.page);
+  const usedPages = new Set(hits.map((h) => `${h.doc}:${h.page}`));
+  const used = hits.filter((h) => h.fragment);
   return refs.map((ref, i) => {
-    if (!ref.fragments) return ref;
+    const sentPages = ref.sentPages?.filter((n) => usedPages.has(`${i + 1}:${n}`));
+    if (!ref.fragments) return sentPages ? { ...ref, sentPages } : ref;
     const fragments = {};
     for (const h of used) {
       const k = `${h.page}#${h.fragment}`;
       if (h.doc === i + 1 && ref.fragments[k]) fragments[k] = ref.fragments[k];
     }
-    return { ...ref, fragments };
+    return { ...ref, fragments, ...(sentPages ? { sentPages } : {}) };
   });
 }
 export function givenSource(ref, hit) {

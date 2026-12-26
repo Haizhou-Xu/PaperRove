@@ -24,7 +24,9 @@ import {
   LoaderCircle,
   ListFilter,
 } from 'lucide-preact';
-import { modes, commands, endpoint, request, templates } from './core.js';
+import { modes, commands, endpoint, request, templates, modelEntries } from './core.js';
+import { duties, modelRate } from './routing.js';
+import { ExternalLink, Star } from 'lucide-preact';
 import { Select } from './select.jsx';
 import {
   localModelOptions,
@@ -105,7 +107,7 @@ function CheckBox({ label, value, change }) {
     </label>
   );
 }
-export function Settings({ win, back, saved, startCommand }) {
+export function Settings({ win, back, saved, startCommand, expand }) {
   const [c, C] = useState(config),
     [tab, T] = useState(startCommand ? 'prompts' : 'api'),
     [index, J] = useState(
@@ -247,6 +249,8 @@ export function Settings({ win, back, saved, startCommand }) {
       modelWindows: {},
       contextWindow: 0,
       streamUsage: false,
+      starred: [],
+      rates: [],
       localCatalog: false,
       catalogScope: '',
       defaultModel: '',
@@ -406,6 +410,7 @@ export function Settings({ win, back, saved, startCommand }) {
         <b>{productName}</b>
         <span class="spacer" />
         <small>v{version}</small>
+        {expand && <Icon title="独立设置窗口" icon={ExternalLink} action={expand} />}
       </header>
       <div class="tabs">
         {sections.map(([id, label, I]) => (
@@ -663,6 +668,19 @@ export function Settings({ win, back, saved, startCommand }) {
             <div class="connection-block model-block">
               <div class="area-title">
                 <span>对话模型</span>
+                <Icon
+                  icon={Star}
+                  title={p.starred?.includes(p.model) ? '取消收藏模型' : '收藏模型'}
+                  cls={p.starred?.includes(p.model) ? 'is-starred' : ''}
+                  disabled={!p.model}
+                  action={() =>
+                    editP({
+                      starred: p.starred?.includes(p.model)
+                        ? p.starred.filter((x) => x !== p.model)
+                        : [...(p.starred || []), p.model],
+                    })
+                  }
+                />
                 {(!local || catalog) && (
                   <button class="link fetch-models" disabled={!!running} onClick={() => test(true)}>
                     <RefreshCw size={13} />
@@ -743,6 +761,61 @@ export function Settings({ win, back, saved, startCommand }) {
                 </small>
               )}
             </div>
+            <details class="research-form route-form">
+              <summary>模型分工与价格</summary>
+              {Object.entries(duties).map(([key, name]) => (
+                <div class="field" key={key}>
+                  <span>{name}</span>
+                  <Select
+                    label={name + '模型'}
+                    value={c.assignments?.[key] || ''}
+                    options={[
+                      ['', '跟随当前模型'],
+                      ...modelEntries(c.profiles).map(([k, label]) => [
+                        k,
+                        `${c.profiles.find((q) => q.id === JSON.parse(k)[0])?.name} · ${JSON.parse(k)[1]}`,
+                      ]),
+                    ]}
+                    onChange={(v) => update({ assignments: { ...c.assignments, [key]: v } })}
+                  />
+                </div>
+              ))}
+              <CheckBox
+                label="发送前预览材料与费用"
+                value={c.confirmSend}
+                change={(confirmSend) => update({ confirmSend })}
+              />
+              <small>当前模型单价 · 美元 / 百万 Token</small>
+              {['input', 'output'].map((key, i) => (
+                <Field
+                  key={key}
+                  name={i ? '输出单价' : '输入单价'}
+                  type="number"
+                  min="0"
+                  step="any"
+                  disabled={!p.model}
+                  placeholder="未设置"
+                  value={modelRate(p)?.[key] ?? ''}
+                  set={(value) =>
+                    editP({
+                      rates: [
+                        ...(p.rates || []).filter((r) => r.model !== p.model),
+                        { ...modelRate(p), model: p.model, [key]: value },
+                      ],
+                    })
+                  }
+                />
+              ))}
+              <Field
+                name="预估输出"
+                type="number"
+                value={c.expectedOutput ?? 1000}
+                min="1"
+                set={(value) =>
+                  update({ expectedOutput: Math.min(100000, Math.max(1, Number(value) || 1)) })
+                }
+              />
+            </details>
             {(local || hasModels) && (
               <div class="connection-block advanced">
                 <button
@@ -783,7 +856,7 @@ export function Settings({ win, back, saved, startCommand }) {
                         title={p.executable || ''}
                         class="path-input"
                         value={p.executable || ''}
-                        placeholder="自动查找或填写绝对路径"
+                        placeholder={Zotero.isWin?'自动查找或填写 .exe 路径':'自动查找或填写绝对路径'}
                         onInput={(e) => editP({ executable: e.currentTarget.value })}
                       />
                     </>

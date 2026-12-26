@@ -29,8 +29,9 @@ import {
   openSavedNote,
   locateCitation,
 } from './zotero.js';
-import { citationParts, givenSource, citationLabel } from './citations.js';
+import { citationParts, givenSource, citationLabel, invalidCitation } from './citations.js';
 import { Icon } from './settings.jsx';
+import { Research, MediaList } from './reading-ui.jsx';
 
 const tabs = [
   ['chat', '对话', MessageSquare],
@@ -66,7 +67,7 @@ export function evidence(list) {
       for (const hit of citationParts(m.text)) {
         if (!hit.page) continue;
         const ref = m.refs?.[hit.doc - 1];
-        if (!ref?.pdf || hit.page > ref.totalPages) continue;
+        if (!ref?.pdf || invalidCitation(ref, hit)) continue;
         const text = givenSource(ref, hit);
         const key = `${bookId(ref)}:${hit.page}:${hit.fragment || 0}`;
         if (!found.has(key) || text) found.set(key, { ref, hit, text });
@@ -86,7 +87,22 @@ function Section({ title, extra, children }) {
   );
 }
 const groups = [
-  ['论文分析', Microscope, ['deepread', 'methods', 'validation', 'survival', 'reviewer', 'fill']],
+  [
+    '论文分析',
+    Microscope,
+    [
+      'skim',
+      'deepread',
+      'methods',
+      'novelty',
+      'validation',
+      'reviewer',
+      'ideas',
+      'slides',
+      'survival',
+      'fill',
+    ],
+  ],
   ['多篇对比', Layers, ['compare', 'matrix', 'review']],
   ['本页图表', Table2, ['image', 'table', 'diagram', 'visionocr']],
 ];
@@ -188,6 +204,13 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
       )}
       {tab === 'read' && (
         <>
+          <Research cmd={cmd} run={run} disabled={!!working || !ctx.refs.length} />
+          {ctx.reader && ctx.refs.length === 1 && (
+            <details class="research-form">
+              <summary>图表、公式与符号</summary>
+              <MediaList source={{ ...ctx.refs[0], pdf: ctx.refs[0].key }} act={act} />
+            </details>
+          )}
           {groups.map(([name, I, ids], i) =>
             (i === 2 && !ctx.reader) || (i === 1 && ctx.refs.length < 2) ? null : (
               <Section key={name} title={name} extra={<I size={15} />}>
@@ -234,7 +257,7 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
               <small>{ctx.refs.length > 1 ? '当前选中多篇文献' : '暂无子笔记'}</small>
             )}
             {currentNotes.map((n) => (
-              <button class="desk-row" key={n.key} onClick={() => act(() => openSavedNote(n))}>
+              <button class="desk-row" key={n.key} onClick={() => act(() => openSavedNote(n, win))}>
                 <NotebookPen size={15} />
                 <span class="truncate">{n.title}</span>
                 <ArrowUpRight size={14} />
@@ -350,6 +373,8 @@ export function Desk({ ctx, tab, list, cmd, run, showSource, ask, act, notify })
                       locateCitation(
                         { ...p.ref, fragments: { [`${p.n}#${p.fragment}`]: p.text } },
                         { doc: p.i, page: p.n, fragment: p.fragment },
+                        undefined,
+                        win,
                       ),
                     )
                   }

@@ -1,12 +1,12 @@
 # PaperRove for Zotero
 
-[![Zotero 10](https://img.shields.io/badge/Zotero-10-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/PaperRove)](https://github.com/Haizhou-Xu/PaperRove/releases/latest) [![Build](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml)
+[![Zotero 7–11](https://img.shields.io/badge/Zotero-7--11-B23D51)](https://www.zotero.org/) [![Release](https://img.shields.io/github/v/release/Haizhou-Xu/PaperRove)](https://github.com/Haizhou-Xu/PaperRove/releases/latest) [![Build](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml/badge.svg?branch=main)](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml)
 
 **[下载 PaperRove](https://github.com/Haizhou-Xu/PaperRove/releases/latest/download/paperrove.xpi)** · [版本记录](https://github.com/Haizhou-Xu/PaperRove/releases) · [反馈问题](https://github.com/Haizhou-Xu/PaperRove/issues)
 
 在 Zotero 内精读论文、回到原文核对引用、就证据继续追问，再把结论写入研究笔记。插件免费，无需激活。可连接自选 API、本地模型、官方命令行客户端和 CC Switch 本地路由。
 
-**Explore papers. Connect ideas.** PaperRove is a Chinese-language reading assistant for Zotero 10. Follow citations back to their sources, compare papers and save structured notes. Bring your own model provider. No subscription or credits are included.
+**Explore papers. Connect ideas.** PaperRove is a Chinese-language reading assistant for Zotero 7–11. Follow citations back to their sources, compare papers and save structured notes. Bring your own model provider. No subscription or credits are included.
 
 <p align="center"><img src="docs/reader.png" width="31%" alt="PDF 阅读与公式"/> <img src="docs/evidence.png" width="31%" alt="原文出处"/> <img src="docs/providers.png" width="31%" alt="接入方式"/></p>
 
@@ -19,6 +19,38 @@
 3. 打开有文字层的 PDF，点「分析文献」。也可用 Ctrl+/ 或 ⌘+/ 打开浮窗。按回车发送，Shift+回车换行，Esc 停止。
 
 **已有安装**：PaperRove 从 v1.0.0 开始编号。如果已安装版本号更高的旧包，请从文件手动安装一次 `paperrove.xpi`，不要等待自动降级。插件 ID、原有配置、已保存密钥的查找方式、历史和知识库路径保持不变。后续版本通过本仓库的 `updates.json` 检查更新，取决于 Zotero 设置与网络。
+
+## 版本和操作系统
+
+v1.1.2 使用同一份安装包，声明的 Zotero 桌面版范围为 7.0 至 11.*，不适用于 Zotero 6、移动版或网页版。安装包不含模型、Node.js 或第三方 CLI。只使用 API 时无需安装 CLI。
+
+| 环境 | 验证情况与安装注意事项 |
+|---|---|
+| macOS | 兼容版 v1.1.1 在 Apple 芯片上使用独立配置验证了 Zotero 7.0.32、8.0.5、9.0.6、10.0.11、11.0。v1.1.2 本机回归使用 10.0.11。支持 Homebrew 和 nvm 常用路径。 |
+| Windows | 适配盘符、中文和空格路径、导出文件名。推荐指定 `codex.exe`、`claude.exe` 或 `agy.exe`。对于标准 npm 全局安装，支持查找 Codex、Claude Code 的已知入口文件并通过 `node.exe` 直接启动，不执行 `.cmd`、`.bat` 或 PowerShell 内容。 |
+| Linux | 支持用户级 bin、nvm、Volta、Linuxbrew、Snap 等目录。沙箱打包可能限制外部程序或文件访问，无法检测程序时可改用 API。 |
+
+Zotero 11 的多个文献库标签页使用各自的工具栏和条目选择。切换标签页时会停止原来的请求。Zotero 7 使用旧版笔记窗口、文件选择器和颜色回退。插件沿用原 ID 与配置目录，更新前无需卸载。更换电脑或系统不会迁移本机密钥、CLI 或本地历史；需重新确认程序路径及登录状态。
+
+## 本次更新
+
+- 模型生成期间可以继续编写下一条提问，新草稿不会被上一条回复清空。切换文献或标签页后，不再继续发送原任务的后续请求。已经发给供应商的内容不能撤回。
+- 独立阅读器新增本地正文查找。按 `Ctrl+F` 或 `⌘F`，输入关键词，按 `Enter` 前进、`Shift+Enter` 后退、`Esc` 关闭。可跨同一段落中的粗体等格式匹配，最多显示 1,000 处。不搜索 PDF 原件，不调用模型。
+- 统计文件异常时停止写入并保留原文件，不影响正常问答。可退出 Zotero 后备份并修复 `paperrove-metrics.json`，或在使用统计页明确确认清空后重新开始。
+
+<p align="center"><img src="docs/reader-find.png" width="85%" alt="在独立阅读器中查找正文"/></p>
+
+## 功能指南
+
+<p align="center"><img src="docs/research.png" width="31%" alt="定制分析"/> <img src="docs/figure.png" width="31%" alt="图表预览"/> <img src="docs/evidence-audit.png" width="31%" alt="证据核验"/></p>
+
+1. **核对引用与追问**：其他论文的历史对话只读。超长历史消息按首尾、与问题相关的片段和引文压缩，提示词详情标明压缩状态。回答选段尽可能保留选区内的引用。对新回答，超出已知页数、未提供的页面或无法核对的片段不生成跳转。旧对话若缺少当时发送的范围，无法补做完整校验。独立阅读窗口按段落位置恢复进度。
+2. **科研分析**：精读 → 定制科研分析，可选择快速阅读、科研精读、方法复现、创新性分析、实验审查、审稿人模式、研究启发或组会汇报。按需要勾选章节和填写研究重点；快速阅读默认只读前两页。点击有片段的引文，匹配原文后可高亮、保存为笔记或核验证据。核验需要单独确认，模型只收到待核对的主张与引文，判断不等于事实认证。
+3. **图表和公式**：在已打开的 PDF 中，悬停回答里的 Figure 1、Table 2、图 3 等编号，检查图注所在页的原图，点击缩略图放大。精读 → 图表、公式与符号可浏览候选目录、检索符号上下文。点击可识别的数学变量查找原文，复制按钮取得 LaTeX。图表定位依赖文字层和图注排版，不从扫描页识别文字。Markdown 表格工具栏可复制、放大或导出 CSV。
+4. **模型设置**：当前模型旁的星标置顶常用模型。「模型分工与价格」可以给翻译、精读、推理、图表和日常问答指定模型，并为选中模型填写每百万 Token 的美元单价。未填的价格不计入费用；所有估算都不含缓存折扣、图片等特殊计费。向量模型在「向量」页单独配置。按任务切换和双模型发送都需确认。点击快捷命令旁的双栏按钮，选第二个模型，或只开启发送前预览。可展开检查系统提示、材料和压缩后的历史。双模型会增加请求次数；长文由主模型分段提取，再由两个模型分别汇总。Agent 任务规划、向量召回和分段提取会先于最终汇总发生，取消汇总不会撤回先前请求。失败后可手动切换供应商重试。CLI 按请求隔离，不在不同文献间共享会话。
+5. **界面**：设置和统计顶部的弹出图标可打开独立窗口。历史对话支持本文、今天和收藏筛选。快捷命令可以搜索；长回答工具栏提供章节跳转，重新生成和插入笔记位于「更多操作」。代码块提供基础语法着色与复制。
+
+<p align="center"><img src="docs/preview.png" width="36%" alt="发送前检查"/> <img src="docs/report.png" width="36%" alt="年度报告"/></p>
 
 ## 思考强度与上下文
 
@@ -40,11 +72,12 @@
 
 <p align="center"><img src="docs/reading.png" width="31%" alt="阅读时间与文献覆盖率"/> <img src="docs/chat-stats.png" width="31%" alt="对话热力图与书签统计"/> <img src="docs/tokens.png" width="31%" alt="Token 用量和趋势"/></p>
 
-点击顶部柱状图，勾选「开启统计」。**默认关闭，不追溯历史**。统计保留最近 182 天，周一为每周起点，本周至今与完整上周比较。点击任意热力格可查看当日明细。可随时暂停，点垃圾桶单独清空统计。上图是隔离测试库的模拟数据。
+点击顶部柱状图，勾选「开启统计」。**默认关闭，不追溯历史**。默认保留最近 182 天，周一为每周起点，本周至今与完整上周比较。点击任意热力格可查看当日明细。可随时暂停，点垃圾桶单独清空统计。上图是隔离测试库的模拟数据。
 
 - **阅读**：按 5 秒间隔记录前台 PDF 阅读，连续 2 分钟无操作后暂停。显示每周柱状图、连续阅读天数、热力图和文献排行。覆盖率为有阅读记录的文献占当前各库带 PDF 文献的比例，同一条目多个 PDF 合并计算，独立 PDF 单独计算，回收站除外。已读不代表读完。独立窗口中的回答不计入 PDF 时长。
 - **对话**：分别统计提交的提问和完成的回复，含重新生成，不含系统提示。展示当前书签数、文件夹数和本周新增书签数。
 - **Token**：显示 7、14 或 30 天堆叠趋势、分模型用量与输入输出比例。只统计成功完成的生成请求，分段分析可能涉及多次请求。连接测试、模型列表和向量请求不计入。推理 Token 属于输出，不重复累加。统计不可作为账单。
+- **报告**：选择本周、本月、本年度、保留期或自定义日期，查看阅读目标、主题标签、模型成功率、平均完成耗时和已定价部分的估算费用。单篇报告按 PDF 所属条目汇总阅读、提问与 Token，笔记数量反映当前文献库，仅能归属到一篇 PDF 的请求才计入单篇用量。阅读状态可手动设置。导出的 CSV、JSON 含文献题名，应妥善保存。按需勾选「保留 366 天」；年度数据以实际保留日期为准，缩短保留期会清除更早数据。阅读目标与手动设置的文献状态单独保存在本机偏好中，清空统计不清除这些设置。
 
 书签与统计分别以明文保存在当前 Zotero 配置目录的 `paperrove-bookmarks.json` 和 `paperrove-metrics.json`，不自动跨设备同步。书签含主动收藏的正文或选段、来源信息、对应引文和进度；导出的 JSON 也包含这些内容。统计按日保存文献标识、阅读秒数、提问次数、模型名和用量，不含论文正文、问题或密钥。删除聊天记录不会删除书签或统计；清空统计不影响对话中单次请求的用量信息。
 
@@ -97,7 +130,7 @@ API 只接受 HTTPS 或本机回环 HTTP。服务支持时可用「获取模型�
 
 **本地 CLI 不等于离线模型。** 插件不读取 `auth.json`、浏览器 Cookie 或 CC Switch 的账号数据库。Codex 配置文件可能含密钥，插件在内存中解析配置，不把其中的密钥写入 Zotero 设置、日志或命令行参数。认证交给 CLI；若配置指定了支持的密钥环境变量，插件会将其传给获准的 Codex 进程。首次执行前核对完整路径和服务商，使用可信的官方程序。若桌面环境找不到 CLI，请将终端 `which codex`、`which claude` 或 `which agy` 给出的绝对路径填入「程序路径」。
 
-插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行，加载本机服务商配置，同时禁用命令执行工具、钩子、插件、通知和配置中列出的 MCP 服务。Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。macOS 优先，Windows 仅接受原生 `.exe`，未实测。实际可用性取决于客户端版本、授权范围和供应商条款。
+插件不通过 shell 拼接论文，使用独立临时工作目录和标准输入。Codex 使用只读临时执行，加载本机服务商配置，同时禁用命令执行工具、钩子、插件、通知和配置中列出的 MCP 服务。Claude Code 使用安全模式和空工具集，Antigravity 使用规划模式和终端沙箱。CLI 仍可能访问其授权范围内的资源、联网和保留日志；只在可信环境使用。旧 CLI 若不支持安全参数请先升级。Windows 可用 `where.exe codex`、`where.exe claude` 或 `where.exe agy` 确认位置。实际可用性取决于客户端版本、授权范围和供应商条款。
 
 ### Antigravity 没收到问题时
 
@@ -138,8 +171,9 @@ API Key 默认仅驻留内存，勾选记住后使用 Zotero 登录管理器。�
 npm ci --ignore-scripts
 npm test
 npm run build
+node tests/verify-package.mjs
 ```
 
 使用 Node.js 22。输出 `paperrove.xpi`、`updates.json` 和 `SHA256SUMS`。更新 `package.json`、锁文件及 `static/manifest.json`，确认版本一致、测试通过后推送 `vX.Y.Z` 标签。GitHub Actions 构建并发布。不要覆盖已发布版本。派生版本需替换插件 ID、更新地址和下载路径。
 
-在 macOS 的 Zotero 10.0.11 隔离配置中使用自制 20 页 PDF、模拟 API 和 CLI 测试替身验收了取字、引用、笔记、公式、智能追问和进程通信；已检测三个本地 CLI 程序路径。未使用真实用户账号自动发送付费请求。报告问题时请移除密钥、论文正文和个人信息。
+在有图形桌面和 Zotero 的测试机上，可运行 `npm run test:host -- "Zotero 可执行文件的绝对路径"`。macOS 应指向应用包内的 `Contents/MacOS/zotero`，Windows 指向 `zotero.exe`，Linux 指向发行包的 `zotero` 启动程序。脚本使用全新临时配置与文献库、自制 PDF 和回环模拟接口，核对选择文献、取字、草稿保留、引文定位、笔记保存和重新打开。测试不使用真实用户账号，不模拟全部第三方服务。主分支的 [GitHub Actions](https://github.com/Haizhou-Xu/PaperRove/actions/workflows/release.yml) 在三个系统构建并校验安装包，另在 Windows 和 Linux 测试机运行 Zotero 11 桌面测试。具体结果见对应提交的运行日志。

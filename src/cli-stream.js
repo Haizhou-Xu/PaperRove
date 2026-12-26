@@ -99,6 +99,7 @@ export async function codexStream(chunks, write, { input, dir, profile, route, u
           )
             throw Error('Codex 服务商或只读会话未通过核对，未发送正文。');
           threadId = r.thread.id;
+          profile.verifySource?.();
           const effort =
             effortsFor(profile).includes(profile.effort) &&
             (profile.model !== 'auto' || !route.model || route.model === profile.defaultModel)
